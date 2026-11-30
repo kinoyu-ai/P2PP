@@ -47,6 +47,8 @@ export class PlateCanvasEngine {
     this.scale = 1;
     this.cssWidth = 640;
     this.cssHeight = 480;
+    this.lastWidthPt = null;
+    this.lastHeightPt = null;
 
     // Active gesture state
     this.isPointerDown = false;
@@ -68,10 +70,11 @@ export class PlateCanvasEngine {
 
   setState(state) {
     const sizeChanged =
-      !this.state ||
-      this.state.widthPt !== state.widthPt ||
-      this.state.heightPt !== state.heightPt;
+      this.lastWidthPt !== state.widthPt ||
+      this.lastHeightPt !== state.heightPt;
     this.state = state;
+    this.lastWidthPt = state.widthPt;
+    this.lastHeightPt = state.heightPt;
     if (sizeChanged) {
       this.resize();
     } else {

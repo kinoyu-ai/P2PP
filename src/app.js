@@ -14,6 +14,8 @@ const MAX_HISTORY = 100;
 
 export const PAPER_PRESETS = {
   plate43: { label: '4:3 プレート (640×480 pt)', widthPt: 640, heightPt: 480 },
+  postcardPortrait: { label: 'ポストカード 縦 (283×420 pt)', widthPt: 283, heightPt: 420 },
+  postcardLandscape: { label: 'ポストカード 横 (420×283 pt)', widthPt: 420, heightPt: 283 },
   a4Landscape: { label: 'A4 横 (842×595 pt)', widthPt: 842, heightPt: 595 },
   a4Portrait: { label: 'A4 縦 (595×842 pt)', widthPt: 595, heightPt: 842 },
   square: { label: '正方形 (500×500 pt)', widthPt: 500, heightPt: 500 },
