@@ -149,6 +149,15 @@
           <span>楕円</span>
         </button>
 
+        <button type="button" class="tool-btn" data-tool="text" aria-pressed="false" title="テキスト / 文字 (T)">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 6.5H19" />
+            <path d="M12 6.5V19" />
+            <path d="M9.5 19H14.5" />
+          </svg>
+          <span>文字</span>
+        </button>
+
         <button type="button" class="tool-btn" data-tool="eraser" aria-pressed="false" title="消しゴム — 線を削る・図形を削除 (E)">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15.5 4.5L20 9L10.5 18.5H6L3.5 16L15.5 4.5Z" />
@@ -198,13 +207,13 @@
     <!-- Central Workbench & Drawing Plate -->
     <main class="workbench">
       <div class="param-strip" role="toolbar" aria-label="描画とPostScriptパラメータ">
-        <div class="param-item">
+        <div id="strokeWidthItem" class="param-item">
           <label id="lineWidthLabel" for="lineWidthSlider">線幅</label>
           <input id="lineWidthSlider" type="range" min="0.5" max="24" step="0.5" value="2.5" />
           <output id="lineWidthReadout" class="mono-val" for="lineWidthSlider">2.5 pt</output>
         </div>
 
-        <div class="param-divider" aria-hidden="true"></div>
+        <div id="paramDividerLeft" class="param-divider" aria-hidden="true"></div>
 
         <div id="penSamplingGroup" class="param-group param-group-pen">
           <div class="param-item">
@@ -223,15 +232,35 @@
           </div>
         </div>
 
-        <div class="param-divider" aria-hidden="true"></div>
+        <div id="paramDividerRight" class="param-divider" aria-hidden="true"></div>
 
-        <div class="param-item">
+        <div id="lineCapItem" class="param-item">
           <label for="lineCapSelect">線端</label>
           <select id="lineCapSelect" class="param-select" title="PostScript setlinecap / setlinejoin">
             <option value="1">丸</option>
             <option value="0">平</option>
             <option value="2">角</option>
           </select>
+        </div>
+
+        <div id="textControlsGroup" class="param-group param-group-text is-hidden">
+          <div class="param-item">
+            <label for="fontFamilySelect">フォント</label>
+            <select id="fontFamilySelect" class="param-select param-select-font" title="PostScript フォントを選択"></select>
+          </div>
+          <div class="param-item">
+            <label for="fontSizeSlider">サイズ</label>
+            <input id="fontSizeSlider" type="range" min="8" max="96" step="1" value="24" />
+            <output id="fontSizeReadout" class="mono-val" for="fontSizeSlider">24 pt</output>
+          </div>
+          <div class="param-item">
+            <span class="param-label">揃え</span>
+            <div class="seg-control" role="group" aria-label="テキスト揃え">
+              <button type="button" class="seg-btn is-active" data-text-align="left" aria-pressed="true" title="左揃え">左</button>
+              <button type="button" class="seg-btn" data-text-align="center" aria-pressed="false" title="中央揃え">中央</button>
+              <button type="button" class="seg-btn" data-text-align="right" aria-pressed="false" title="右揃え">右</button>
+            </div>
+          </div>
         </div>
 
         <div class="param-toggles">
@@ -253,6 +282,13 @@
           <div class="canvas-holder">
             <canvas id="plateCanvas" class="plate-canvas" aria-label="PostScript描画キャンバス"></canvas>
             <div class="origin-tag" aria-hidden="true">+ (0, 0) pt</div>
+            <div id="textComposer" class="text-composer is-hidden" role="region" aria-label="テキスト入力">
+              <textarea id="textComposerInput" class="text-composer-input" rows="1" placeholder="文字を入力…" aria-label="配置するテキスト"></textarea>
+              <div class="text-composer-bar">
+                <button id="textCommitBtn" type="button" class="poly-btn poly-btn-primary" title="テキストを配置 (Enter)">配置</button>
+                <button id="textCancelBtn" type="button" class="poly-btn poly-btn-quiet" title="キャンセル (Esc)">取消</button>
+              </div>
+            </div>
             <div id="plateEmptyHint" class="plate-empty-hint">
               <div class="plate-empty-card">
                 <button id="emptyCloseBtn" type="button" class="empty-close-btn" aria-label="案内を閉じる" title="閉じる (Esc)">

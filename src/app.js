@@ -7,6 +7,7 @@
 import { PlateCanvasEngine } from './canvas-engine.js';
 import { compilePostScript } from './postscript.js';
 import { SAMPLE_PLATES } from './samples.js';
+import { PS_FONTS, getFontSpec } from './fonts.js';
 
 const STORAGE_KEY = 'p2ps-studio-v1';
 const LEGACY_STORAGE_KEY = 'p2pp-studio-v1';
@@ -42,6 +43,16 @@ const PS_KEYWORDS = new Set([
   'setlinecap',
   'setlinejoin',
   'setpagedevice',
+  'findfont',
+  'scalefont',
+  'setfont',
+  'show',
+  'dup',
+  'stringwidth',
+  'pop',
+  'div',
+  'neg',
+  'rmoveto',
   'showpage',
 ]);
 
@@ -63,10 +74,17 @@ function highlightPsLine(line) {
 
   const leading = line.match(/^\s*/)[0];
   const rest = line.slice(leading.length);
-  const tokens = rest.split(/(\s+)/);
+  const tokenRegex = /\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f]+>|\/[^\s]+|\s+|\S+/g;
+  const tokens = rest.match(tokenRegex) || [];
   const rendered = tokens
     .map((tok) => {
       if (!tok || /^\s+$/.test(tok)) return tok;
+      if ((tok.startsWith('(') && tok.endsWith(')')) || (tok.startsWith('<') && tok.endsWith('>'))) {
+        return `<span class="tok-str">${escapeHtml(tok)}</span>`;
+      }
+      if (tok.startsWith('/') && tok.length > 1) {
+        return `<span class="tok-dsc">${escapeHtml(tok)}</span>`;
+      }
       if (tok === 'setrgbcolor' || tok === 'setgray') {
         return `<span class="tok-color">${escapeHtml(tok)}</span>`;
       }
@@ -97,7 +115,7 @@ class P2PSApp {
       presetKey: 'plate43',
       widthPt: 640,
       heightPt: 480,
-      tool: 'pen', // 'pen' | 'line' | 'polyline' | 'rect' | 'ellipse' | 'eraser'
+      tool: 'pen', // 'pen' | 'line' | 'polyline' | 'rect' | 'ellipse' | 'text' | 'eraser'
       strokeColor: '#1b2a3d',
       fillColor: '#e7eef4',
       strokeEnabled: true,
@@ -105,6 +123,9 @@ class P2PSApp {
       lineWidth: 2.5,
       lineCap: 1,
       lineJoin: 1,
+      fontFamily: 'Helvetica',
+      fontSize: 24,
+      textAlign: 'left',    // 'left' | 'center' | 'right'
       curveMode: 'curveto', // 'curveto' | 'lineto'
       sampleStep: 2,        // 0..40 pt freehand sampling interval
       showSampleNodes: false,
@@ -125,11 +146,13 @@ class P2PSApp {
     this.undoStack = [];
     this.redoStack = [];
     this.draftItem = null;
+    this.activeTextAnchor = null; // { psPt, canvasPt, scale }
     this.clearConfirmTimer = null;
     this.clearConfirmArmed = false;
     this.toastTimer = null;
 
     this._queryDom();
+    this._populateFonts();
     this._loadDraft();
     this._initEngine();
     this._bindUi();
@@ -170,6 +193,10 @@ class P2PSApp {
       customFillColor: $('customFillColor'),
 
       // Parameter strip
+      strokeWidthItem: $('strokeWidthItem'),
+      paramDividerLeft: $('paramDividerLeft'),
+      paramDividerRight: $('paramDividerRight'),
+      lineCapItem: $('lineCapItem'),
       widthSlider: $('lineWidthSlider'),
       widthLabel: $('lineWidthLabel'),
       widthReadout: $('lineWidthReadout'),
@@ -179,9 +206,20 @@ class P2PSApp {
       sampleReadout: $('sampleReadout'),
       sampleCountBadge: $('sampleCountBadge'),
       capSelect: $('lineCapSelect'),
+      textControlsGroup: $('textControlsGroup'),
+      fontFamilySelect: $('fontFamilySelect'),
+      fontSizeSlider: $('fontSizeSlider'),
+      fontSizeReadout: $('fontSizeReadout'),
+      textAlignBtns: Array.from(document.querySelectorAll('[data-text-align]')),
       snapToggle: $('snapToggle'),
       gridToggle: $('gridToggle'),
       bboxToggle: $('bboxToggle'),
+
+      // Inline text composer
+      textComposer: $('textComposer'),
+      textComposerInput: $('textComposerInput'),
+      textCommitBtn: $('textCommitBtn'),
+      textCancelBtn: $('textCancelBtn'),
 
       // Floating polyline bar
       polylineBar: $('polylineBar'),
@@ -211,6 +249,17 @@ class P2PSApp {
     };
   }
 
+  _populateFonts() {
+    if (!this.el.fontFamilySelect) return;
+    this.el.fontFamilySelect.innerHTML = '';
+    for (const font of PS_FONTS) {
+      const opt = document.createElement('option');
+      opt.value = font.id;
+      opt.textContent = font.label;
+      this.el.fontFamilySelect.appendChild(opt);
+    }
+  }
+
   _initEngine() {
     this.engine = new PlateCanvasEngine({
       canvas: this.el.canvas,
@@ -222,6 +271,7 @@ class P2PSApp {
         onCanvasInteract: () => this._dismissEmptyHint(),
         onCursorMove: (pt, snap) => this._updateCursorReadout(pt, snap),
         onPolylineStateChange: (poly) => this._syncPolylineBar(poly),
+        onTextPlace: (psPt, canvasPt, scale) => this._openTextComposer(psPt, canvasPt, scale),
         onDraftChange: (draft) => {
           this.draftItem = draft;
           this._renderPostScript(true);
@@ -259,12 +309,142 @@ class P2PSApp {
   }
 
   _finalizeActivePolylineIfAny() {
+    if (this.activeTextAnchor) {
+      this._commitTextComposer();
+    }
     if (!this.engine || !this.engine.hasActivePolyline()) return;
     if (this.engine.getActivePolylineCount() >= 2) {
       this.engine.commitPolyline(false);
     } else {
       this.engine.cancelPolyline();
     }
+  }
+
+  _openTextComposer(psPt, canvasPt, scale) {
+    if (this.activeTextAnchor) {
+      this._commitTextComposer();
+    }
+    this.activeTextAnchor = { psPt: { ...psPt }, canvasPt: { ...canvasPt }, scale };
+    const box = this.el.textComposer;
+    const input = this.el.textComposerInput;
+    if (!box || !input) return;
+
+    input.value = '';
+    box.classList.remove('is-hidden');
+    this._styleTextComposer();
+    this._positionTextComposer();
+    requestAnimationFrame(() => input.focus());
+  }
+
+  _styleTextComposer() {
+    if (!this.activeTextAnchor || !this.el.textComposerInput) return;
+    const spec = getFontSpec(this.state.fontFamily);
+    const input = this.el.textComposerInput;
+    const scale = this.engine?.scale || this.activeTextAnchor.scale || 1;
+    const fsPx = Math.max(10, Math.round(this.state.fontSize * scale));
+
+    input.style.fontFamily = spec.cssFamily;
+    input.style.fontWeight = spec.weight;
+    input.style.fontStyle = spec.style;
+    input.style.fontSize = `${fsPx}px`;
+    input.style.color = this.state.strokeColor;
+    input.style.textAlign = this.state.textAlign;
+
+    // Auto-size textarea cleanly to its lines
+    const lines = (input.value || ' ').split('\n');
+    input.rows = Math.max(1, Math.min(8, lines.length));
+    const maxCols = Math.max(10, ...lines.map((l) => l.length + 2));
+    input.style.width = `${Math.min(this.engine.cssWidth - 16, Math.max(150, maxCols * fsPx * 0.72))}px`;
+  }
+
+  _positionTextComposer() {
+    if (!this.activeTextAnchor || !this.el.textComposer) return;
+    const box = this.el.textComposer;
+    const scale = this.engine?.scale || this.activeTextAnchor.scale || 1;
+    const cPt = this.engine.psToCanvas(this.activeTextAnchor.psPt);
+    const fsPx = Math.max(10, this.state.fontSize * scale);
+
+    const estW = parseFloat(this.el.textComposerInput.style.width) || 160;
+    let left = cPt.x;
+    if (this.state.textAlign === 'center') left = cPt.x - estW / 2;
+    else if (this.state.textAlign === 'right') left = cPt.x - estW;
+
+    const top = cPt.y - fsPx * 0.92;
+    const clampedLeft = Math.max(4, Math.min(Math.max(4, this.engine.cssWidth - estW - 6), left));
+    const clampedTop = Math.max(4, Math.min(Math.max(4, this.engine.cssHeight - 68), top));
+
+    box.style.left = `${Math.round(clampedLeft)}px`;
+    box.style.top = `${Math.round(clampedTop)}px`;
+  }
+
+  _updateTextDraft() {
+    if (!this.activeTextAnchor || !this.el.textComposerInput) return;
+    this._styleTextComposer();
+    this._positionTextComposer();
+    const val = this.el.textComposerInput.value;
+    if (val.trim()) {
+      this.draftItem = {
+        id: 'draft-text',
+        type: 'text',
+        x: this.activeTextAnchor.psPt.x,
+        y: this.activeTextAnchor.psPt.y,
+        text: val,
+        fontFamily: this.state.fontFamily,
+        fontSize: this.state.fontSize,
+        align: this.state.textAlign,
+        color: this.state.strokeColor,
+        strokeEnabled: false,
+        fillEnabled: false,
+      };
+    } else {
+      this.draftItem = null;
+    }
+    this._renderPostScript(true);
+    this._updateEmptyState();
+  }
+
+  _commitTextComposer() {
+    if (!this.activeTextAnchor || !this.el.textComposerInput) return;
+    const val = this.el.textComposerInput.value;
+    const anchor = this.activeTextAnchor;
+    this.activeTextAnchor = null;
+    this.draftItem = null;
+    this.el.textComposer.classList.add('is-hidden');
+    this.el.textComposerInput.value = '';
+
+    if (val.trim()) {
+      const item = {
+        id: `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        type: 'text',
+        x: anchor.psPt.x,
+        y: anchor.psPt.y,
+        text: val,
+        fontFamily: this.state.fontFamily,
+        fontSize: this.state.fontSize,
+        align: this.state.textAlign,
+        color: this.state.strokeColor,
+        strokeEnabled: false,
+        fillEnabled: false,
+      };
+      this._clearToast();
+      this._pushUndo();
+      this.state.items.push(item);
+      this.state.selectedId = item.id;
+      this.state.hintDismissed = true;
+      this._saveDraft();
+      this._syncAll();
+    } else {
+      this._syncAll();
+    }
+  }
+
+  _cancelTextComposer() {
+    if (!this.activeTextAnchor) return;
+    this.activeTextAnchor = null;
+    this.draftItem = null;
+    this.el.textComposer?.classList.add('is-hidden');
+    if (this.el.textComposerInput) this.el.textComposerInput.value = '';
+    this._syncAll();
   }
 
   _syncPolylineBar(poly) {
@@ -328,6 +508,7 @@ class P2PSApp {
   }
 
   clearAll() {
+    this._cancelTextComposer();
     this.engine?.cancelPolyline();
     this.engine?.clearSnap();
     if (this.state.items.length === 0) return;
@@ -343,6 +524,7 @@ class P2PSApp {
   }
 
   loadSample(sampleId) {
+    this._cancelTextComposer();
     this.engine?.cancelPolyline();
     this.engine?.clearSnap();
     const sample = SAMPLE_PLATES.find((s) => s.id === sampleId) || SAMPLE_PLATES[0];
@@ -513,6 +695,7 @@ class P2PSApp {
           this.state.tool = 'pen';
         }
         this._syncControls();
+        if (this.activeTextAnchor) this._updateTextDraft();
         this.engine.setState(this.state);
       });
     });
@@ -523,6 +706,7 @@ class P2PSApp {
         this.state.tool = 'pen';
       }
       this._syncControls();
+      if (this.activeTextAnchor) this._updateTextDraft();
       this.engine.setState(this.state);
     });
 
@@ -591,6 +775,45 @@ class P2PSApp {
       this._saveDraft();
       this._syncAll();
     });
+
+    // Text tool controls (font family, size, align)
+    this.el.fontFamilySelect?.addEventListener('change', (e) => {
+      this.state.fontFamily = e.target.value;
+      this._saveDraft();
+      this._syncControls();
+      if (this.activeTextAnchor) this._updateTextDraft();
+    });
+
+    this.el.fontSizeSlider?.addEventListener('input', (e) => {
+      this.state.fontSize = parseInt(e.target.value, 10);
+      this._syncControls();
+      if (this.activeTextAnchor) this._updateTextDraft();
+    });
+    this.el.fontSizeSlider?.addEventListener('change', () => this._saveDraft());
+
+    this.el.textAlignBtns.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.state.textAlign = btn.dataset.textAlign;
+        this._saveDraft();
+        this._syncControls();
+        if (this.activeTextAnchor) this._updateTextDraft();
+      });
+    });
+
+    // Inline on-canvas text composer events (Japanese IME-safe Enter commit)
+    this.el.textComposerInput?.addEventListener('input', () => this._updateTextDraft());
+    this.el.textComposerInput?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        this._commitTextComposer();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this._cancelTextComposer();
+      }
+    });
+    this.el.textCommitBtn?.addEventListener('click', () => this._commitTextComposer());
+    this.el.textCancelBtn?.addEventListener('click', () => this._cancelTextComposer());
 
     // Snap / Grid / BBox toggles
     this.el.snapToggle.addEventListener('click', () => {
@@ -693,6 +916,7 @@ class P2PSApp {
       else if (key === 'k') this._setTool('polyline');
       else if (key === 'r') this._setTool('rect');
       else if (key === 'o') this._setTool('ellipse');
+      else if (key === 't') this._setTool('text');
       else if (key === 'e') this._setTool('eraser');
       else if (key === 's') {
         this.state.snapEnabled = !this.state.snapEnabled;
@@ -704,11 +928,19 @@ class P2PSApp {
         this._syncControls();
         this.engine.setState(this.state);
       } else if (key === '[') {
-        this.state.lineWidth = Math.max(0.5, Math.round((this.state.lineWidth - 0.5) * 10) / 10);
+        if (this.state.tool === 'text') {
+          this.state.fontSize = Math.max(8, this.state.fontSize - 2);
+        } else {
+          this.state.lineWidth = Math.max(0.5, Math.round((this.state.lineWidth - 0.5) * 10) / 10);
+        }
         this._syncControls();
         this.engine.setState(this.state);
       } else if (key === ']') {
-        this.state.lineWidth = Math.min(24, Math.round((this.state.lineWidth + 0.5) * 10) / 10);
+        if (this.state.tool === 'text') {
+          this.state.fontSize = Math.min(96, this.state.fontSize + 2);
+        } else {
+          this.state.lineWidth = Math.min(24, Math.round((this.state.lineWidth + 0.5) * 10) / 10);
+        }
         this._syncControls();
         this.engine.setState(this.state);
       } else if (key === 'backspace' && this.engine.hasActivePolyline()) {
@@ -810,8 +1042,32 @@ class P2PSApp {
       this.el.widthReadout.textContent = `${this.state.lineWidth.toFixed(1)} pt`;
     }
 
+    // Contextual parameter strip swap: Text controls vs Stroke/Pen controls
+    const isTextTool = this.state.tool === 'text';
+    this.el.strokeWidthItem?.classList.toggle('is-hidden', isTextTool);
+    this.el.paramDividerLeft?.classList.toggle('is-hidden', isTextTool);
+    this.el.penSamplingGroup?.classList.toggle('is-hidden', isTextTool);
+    this.el.paramDividerRight?.classList.toggle('is-hidden', isTextTool);
+    this.el.lineCapItem?.classList.toggle('is-hidden', isTextTool);
+    this.el.textControlsGroup?.classList.toggle('is-hidden', !isTextTool);
+
     // Highlight freehand sampling controls cleanly when Pen tool is active
     this.el.penSamplingGroup?.classList.toggle('is-active', this.state.tool === 'pen');
+
+    if (this.el.fontFamilySelect) {
+      this.el.fontFamilySelect.value = this.state.fontFamily;
+    }
+    if (this.el.fontSizeSlider) {
+      this.el.fontSizeSlider.value = String(this.state.fontSize);
+    }
+    if (this.el.fontSizeReadout) {
+      this.el.fontSizeReadout.textContent = `${this.state.fontSize} pt`;
+    }
+    this.el.textAlignBtns.forEach((btn) => {
+      const active = btn.dataset.textAlign === this.state.textAlign;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    });
 
     this.el.curveBtns.forEach((btn) => {
       const active = btn.dataset.curve === this.state.curveMode;
@@ -1034,6 +1290,9 @@ class P2PSApp {
         integerOutput: this.state.integerOutput,
         includeComments: this.state.includeComments,
         lineCap: this.state.lineCap,
+        fontFamily: this.state.fontFamily,
+        fontSize: this.state.fontSize,
+        textAlign: this.state.textAlign,
         hintDismissed: this.state.hintDismissed,
         items: this.state.items,
       };
@@ -1076,6 +1335,15 @@ class P2PSApp {
       if ([0, 1, 2].includes(saved.lineCap)) {
         this.state.lineCap = saved.lineCap;
         this.state.lineJoin = saved.lineCap;
+      }
+      if (typeof saved.fontFamily === 'string' && PS_FONTS.some((f) => f.id === saved.fontFamily)) {
+        this.state.fontFamily = saved.fontFamily;
+      }
+      if (typeof saved.fontSize === 'number') {
+        this.state.fontSize = Math.max(8, Math.min(96, Math.round(saved.fontSize)));
+      }
+      if (['left', 'center', 'right'].includes(saved.textAlign)) {
+        this.state.textAlign = saved.textAlign;
       }
       if (typeof saved.hintDismissed === 'boolean') {
         this.state.hintDismissed = saved.hintDismissed;

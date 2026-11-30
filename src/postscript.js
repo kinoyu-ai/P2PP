@@ -6,6 +6,22 @@
  */
 
 import { processFreehandPoints, pointsToCubicBeziers, getItemBounds } from './geometry.js';
+import { getFontSpec, hasNonAscii } from './fonts.js';
+
+function escapePsAsciiString(str) {
+  return `(${str
+    .replace(/\\/g, '\\\\')
+    .replace(/\(/g, '\\(')
+    .replace(/\)/g, '\\)')})`;
+}
+
+function encodePsUtf16BeHex(str) {
+  let hex = '';
+  for (let i = 0; i < str.length; i++) {
+    hex += str.charCodeAt(i).toString(16).toUpperCase().padStart(4, '0');
+  }
+  return `<${hex}>`;
+}
 
 export function hexToRgbNormalized(hex) {
   const clean = (hex || '#18191c').replace('#', '').trim();
@@ -41,6 +57,7 @@ const TOOL_LABELS_JA = {
   polyline: '連続線',
   rect: '矩形',
   ellipse: '楕円',
+  text: '文字',
 };
 
 const TOOL_LABELS_PS = {
@@ -49,10 +66,16 @@ const TOOL_LABELS_PS = {
   polyline: 'Polyline',
   rect: 'Rectangle',
   ellipse: 'Ellipse',
+  text: 'Text',
 };
 
 export function getItemSummaryLabel(item, index, pointCount = null) {
   const num = String(index + 1).padStart(2, '0');
+  if (item.type === 'text') {
+    const clean = String(item.text || '').replace(/\s+/g, ' ').trim();
+    const preview = clean.length > 7 ? `${clean.slice(0, 7)}…` : clean;
+    return preview ? `#${num} 文字「${preview}」` : `#${num} 文字`;
+  }
   const label = item.type === 'polyline' && item.closed ? '多角形' : (TOOL_LABELS_JA[item.type] || item.type);
   if (pointCount !== null && (item.type === 'freehand' || item.type === 'polyline')) {
     return `#${num} ${label} · ${pointCount}点`;
@@ -320,6 +343,45 @@ export function compilePostScript(items, options) {
         lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);
         operatorCount += 3;
       }
+    } else if (item.type === 'text') {
+      const rawText = String(item.text || '');
+      if (!rawText.trim()) return;
+
+      const spec = getFontSpec(item.fontFamily);
+      const needsUnicode = spec.isJapanese || hasNonAscii(rawText);
+      const emittedFont = needsUnicode ? (spec.isJapanese ? spec.psName : spec.fallbackJa) : spec.psName;
+      const rawFs = Math.max(4, item.fontSize || 24);
+      const fsVal = precision === 0 ? fmt(Math.round(rawFs), 0) : fmt(rawFs, 1);
+      const align = item.align || 'left';
+      const textLines = rawText.split('\n');
+      const lineStep = rawFs * 1.25;
+
+      if (includeComments) {
+        const inlinePreview = rawText.replace(/\s+/g, ' ').trim();
+        const note = needsUnicode && !spec.isJapanese ? ' (auto-CID for UTF-16)' : '';
+        lines.push(`% [#${num}] Text (${emittedFont} ${fsVal}pt${note}) "${inlinePreview}"`);
+      }
+
+      lines.push(`/${emittedFont} findfont ${fsVal} scalefont setfont`);
+      lines.push(`${sr} ${sg} ${sb} setrgbcolor`);
+      operatorCount += 4;
+
+      textLines.forEach((lineText, li) => {
+        if (!lineText) return;
+        const ly = item.y - li * lineStep;
+        const literal = needsUnicode ? encodePsUtf16BeHex(lineText) : escapePsAsciiString(lineText);
+        lines.push(`${fmt(item.x, precision)} ${fmt(ly, precision)} moveto`);
+        if (align === 'center') {
+          lines.push(`${literal} dup stringwidth pop 2 div neg 0 rmoveto show`);
+          operatorCount += 8;
+        } else if (align === 'right') {
+          lines.push(`${literal} dup stringwidth pop neg 0 rmoveto show`);
+          operatorCount += 6;
+        } else {
+          lines.push(`${literal} show`);
+          operatorCount += 2;
+        }
+      });
     }
 
     itemBlocks.push({

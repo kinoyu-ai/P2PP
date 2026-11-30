@@ -3,6 +3,8 @@
  * All coordinates are in PostScript page space (points, bottom-left origin).
  */
 
+import { measureTextLineWidthPt } from './fonts.js';
+
 export function distSq(a, b) {
   const dx = a.x - b.x;
   const dy = a.y - b.y;
@@ -261,6 +263,8 @@ export function collectSnapTargets(items, sampleStepPt = 2) {
       targets.push({ x: item.cx, y: item.cy - ry, kind: 'quadrant', label: '四分点', priority: 1 });
       targets.push({ x: item.cx - rx, y: item.cy, kind: 'quadrant', label: '四分点', priority: 1 });
       targets.push({ x: item.cx, y: item.cy, kind: 'center', label: '中心', priority: 2 });
+    } else if (item.type === 'text') {
+      targets.push({ x: item.x, y: item.y, kind: 'endpoint', label: '文字基準点', priority: 1 });
     }
   }
 
@@ -378,6 +382,24 @@ export function getItemBounds(item, sampleStepPt = 2, curveMode = 'curveto') {
     };
   }
 
+  if (item.type === 'text') {
+    const lines = String(item.text || '').split('\n');
+    const fs = item.fontSize || 24;
+    const lh = fs * 1.25;
+    let maxW = 0;
+    for (const line of lines) {
+      maxW = Math.max(maxW, measureTextLineWidthPt(line, item.fontFamily, fs));
+    }
+    const align = item.align || 'left';
+    let minX = item.x;
+    if (align === 'center') minX = item.x - maxW / 2;
+    else if (align === 'right') minX = item.x - maxW;
+    const maxX = minX + Math.max(maxW, fs * 0.5);
+    const maxY = item.y + fs * 0.88;
+    const minY = item.y - (lines.length - 1) * lh - fs * 0.24;
+    return { minX, minY, maxX, maxY };
+  }
+
   return null;
 }
 
@@ -467,6 +489,17 @@ export function hitTestShape(item, pt, eraserRadius) {
     if (r === 0) return Math.min(rx, ry) <= tol;
     const approxBoundaryDist = Math.abs(r - 1) * Math.min(rx, ry);
     return approxBoundaryDist <= tol;
+  }
+
+  if (item.type === 'text') {
+    const b = getItemBounds(item);
+    if (!b) return false;
+    return (
+      pt.x >= b.minX - eraserRadius &&
+      pt.x <= b.maxX + eraserRadius &&
+      pt.y >= b.minY - eraserRadius &&
+      pt.y <= b.maxY + eraserRadius
+    );
   }
 
   return false;

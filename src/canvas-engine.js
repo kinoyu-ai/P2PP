@@ -21,6 +21,7 @@ import {
   hitTestShape,
   eraseFromFreehand,
 } from './geometry.js';
+import { buildCanvasFont } from './fonts.js';
 
 const LINECAP_MAP = ['butt', 'round', 'square'];
 const LINEJOIN_MAP = ['miter', 'round', 'bevel'];
@@ -333,6 +334,18 @@ export class PlateCanvasEngine {
     const rawPt = this.getEventPsPoint(e);
     const tool = this.state.tool;
     this.shiftHeld = e.shiftKey;
+
+    // Text tool: click places an inline WYSIWYG text composer anchored to baseline (with snap)
+    if (tool === 'text') {
+      const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+      const canvasPt = this.psToCanvas(pt);
+      this.callbacks.onTextPlace?.(pt, canvasPt, this.scale);
+      this.render();
+      return;
+    }
 
     // Polyline mode works by clicking sequential vertices (with live magnetic snap)
     if (tool === 'polyline') {
@@ -1043,6 +1056,13 @@ export class PlateCanvasEngine {
 
   _drawItem(ctx, item, isDraft, isHighlighted, index) {
     ctx.save();
+
+    if (item.type === 'text') {
+      this._drawTextItem(ctx, item, isDraft, isHighlighted, index);
+      ctx.restore();
+      return;
+    }
+
     ctx.lineCap = LINECAP_MAP[this.state.lineCap] || 'round';
     ctx.lineJoin = LINEJOIN_MAP[this.state.lineJoin] || 'round';
 
@@ -1150,6 +1170,67 @@ export class PlateCanvasEngine {
     }
 
     ctx.restore();
+  }
+
+  _drawTextItem(ctx, item, isDraft, isHighlighted, index) {
+    const rawText = String(item.text || '');
+    if (!rawText) return;
+    const fsPt = Math.max(4, item.fontSize || 24);
+    const fsPx = fsPt * this.scale;
+    const lineStepPt = fsPt * 1.25;
+    const lines = rawText.split('\n');
+
+    ctx.font = buildCanvasFont(item.fontFamily, fsPx);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = item.align || 'left';
+    ctx.fillStyle = item.color || '#1b2a3d';
+
+    lines.forEach((lineText, li) => {
+      if (!lineText) return;
+      const c = this.psToCanvas({ x: item.x, y: item.y - li * lineStepPt });
+      ctx.fillText(lineText, c.x, c.y);
+    });
+
+    if (isHighlighted && !isDraft) {
+      const b = getItemBounds(item);
+      if (b) {
+        const tl = this.psToCanvas({ x: b.minX, y: b.maxY });
+        const br = this.psToCanvas({ x: b.maxX, y: b.minY });
+        ctx.save();
+        ctx.strokeStyle = '#a34d20';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.strokeRect(
+          Math.round(tl.x) - 3.5,
+          Math.round(tl.y) - 3.5,
+          Math.max(12, Math.round(br.x - tl.x) + 7),
+          Math.max(12, Math.round(br.y - tl.y) + 7)
+        );
+        ctx.setLineDash([]);
+
+        // Baseline anchor pin
+        const originC = this.psToCanvas({ x: item.x, y: item.y });
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#a34d20';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(originC.x, originC.y, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        const tag = `#${String(index + 1).padStart(2, '0')}`;
+        ctx.font = '700 10px "JetBrains Mono", Consolas, monospace';
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'alphabetic';
+        const bx = Math.max(2, Math.min(this.cssWidth - 34, tl.x - 4));
+        const by = tl.y > 22 ? tl.y - 20 : br.y + 6;
+        ctx.fillStyle = '#a34d20';
+        ctx.fillRect(bx, by, 28, 15);
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText(tag, bx + 4, by + 11);
+        ctx.restore();
+      }
+    }
   }
 
   renderRulers() {
