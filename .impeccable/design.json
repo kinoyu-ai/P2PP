@@ -1,0 +1,591 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-30T03:47:00Z",
+  "title": "Design System: P2PP",
+  "extensions": {
+    "colorMeta": {
+      "copper-500": {
+        "role": "primary",
+        "displayName": "Copperplate Umber",
+        "canonical": "oklch(52.1% 0.127 45)",
+        "tonalRamp": [
+          "oklch(18% 0.057 45)",
+          "oklch(28% 0.089 45)",
+          "oklch(39% 0.115 45)",
+          "oklch(50% 0.127 45)",
+          "oklch(62% 0.117 45)",
+          "oklch(74% 0.092 45)",
+          "oklch(86% 0.057 45)",
+          "oklch(95% 0.023 45)"
+        ]
+      },
+      "copper-600": {
+        "role": "primary",
+        "displayName": "Deep Copperplate",
+        "canonical": "oklch(45.9% 0.119 44)",
+        "tonalRamp": [
+          "oklch(18% 0.053 44)",
+          "oklch(28% 0.083 44)",
+          "oklch(39% 0.107 44)",
+          "oklch(50% 0.119 44)",
+          "oklch(62% 0.109 44)",
+          "oklch(74% 0.085 44)",
+          "oklch(86% 0.053 44)",
+          "oklch(95% 0.021 44)"
+        ]
+      },
+      "copper-200": {
+        "role": "primary",
+        "displayName": "Copperplate Rule",
+        "canonical": "oklch(80.2% 0.059 55)",
+        "tonalRamp": [
+          "oklch(18% 0.026 55)",
+          "oklch(28% 0.041 55)",
+          "oklch(39% 0.053 55)",
+          "oklch(50% 0.059 55)",
+          "oklch(62% 0.054 55)",
+          "oklch(74% 0.042 55)",
+          "oklch(86% 0.026 55)",
+          "oklch(95% 0.011 55)"
+        ]
+      },
+      "copper-100": {
+        "role": "primary",
+        "displayName": "Copperplate Wash",
+        "canonical": "oklch(93.3% 0.021 61)",
+        "tonalRamp": [
+          "oklch(18% 0.010 61)",
+          "oklch(28% 0.015 61)",
+          "oklch(39% 0.019 61)",
+          "oklch(50% 0.021 61)",
+          "oklch(62% 0.020 61)",
+          "oklch(74% 0.015 61)",
+          "oklch(86% 0.010 61)",
+          "oklch(95% 0.004 61)"
+        ]
+      },
+      "steel-600": {
+        "role": "secondary",
+        "displayName": "Archival Steel",
+        "canonical": "oklch(46.2% 0.076 247)",
+        "tonalRamp": [
+          "oklch(18% 0.034 247)",
+          "oklch(28% 0.053 247)",
+          "oklch(39% 0.069 247)",
+          "oklch(50% 0.076 247)",
+          "oklch(62% 0.070 247)",
+          "oklch(74% 0.055 247)",
+          "oklch(86% 0.034 247)",
+          "oklch(95% 0.014 247)"
+        ]
+      },
+      "steel-700": {
+        "role": "secondary",
+        "displayName": "Deep Archival Steel",
+        "canonical": "oklch(39.1% 0.074 248)",
+        "tonalRamp": [
+          "oklch(18% 0.033 248)",
+          "oklch(28% 0.052 248)",
+          "oklch(39% 0.067 248)",
+          "oklch(50% 0.074 248)",
+          "oklch(62% 0.068 248)",
+          "oklch(74% 0.054 248)",
+          "oklch(86% 0.033 248)",
+          "oklch(95% 0.013 248)"
+        ]
+      },
+      "steel-100": {
+        "role": "secondary",
+        "displayName": "Steel Wash",
+        "canonical": "oklch(94.5% 0.012 240)",
+        "tonalRamp": [
+          "oklch(18% 0.005 240)",
+          "oklch(28% 0.008 240)",
+          "oklch(39% 0.011 240)",
+          "oklch(50% 0.012 240)",
+          "oklch(62% 0.011 240)",
+          "oklch(74% 0.008 240)",
+          "oklch(86% 0.005 240)",
+          "oklch(95% 0.002 240)"
+        ]
+      },
+      "success-600": {
+        "role": "tertiary",
+        "displayName": "Archival Pine Success",
+        "canonical": "oklch(44.8% 0.085 160)",
+        "tonalRamp": [
+          "oklch(18% 0.038 160)",
+          "oklch(28% 0.060 160)",
+          "oklch(39% 0.077 160)",
+          "oklch(50% 0.085 160)",
+          "oklch(62% 0.078 160)",
+          "oklch(74% 0.061 160)",
+          "oklch(86% 0.038 160)",
+          "oklch(95% 0.015 160)"
+        ]
+      },
+      "danger-500": {
+        "role": "tertiary",
+        "displayName": "Vermilion Danger",
+        "canonical": "oklch(55.3% 0.175 28)",
+        "tonalRamp": [
+          "oklch(18% 0.079 28)",
+          "oklch(28% 0.123 28)",
+          "oklch(39% 0.158 28)",
+          "oklch(50% 0.175 28)",
+          "oklch(62% 0.161 28)",
+          "oklch(74% 0.126 28)",
+          "oklch(86% 0.079 28)",
+          "oklch(95% 0.032 28)"
+        ]
+      },
+      "danger-100": {
+        "role": "tertiary",
+        "displayName": "Vermilion Wash",
+        "canonical": "oklch(94.6% 0.022 24)",
+        "tonalRamp": [
+          "oklch(18% 0.010 24)",
+          "oklch(28% 0.015 24)",
+          "oklch(39% 0.020 24)",
+          "oklch(50% 0.022 24)",
+          "oklch(62% 0.020 24)",
+          "oklch(74% 0.016 24)",
+          "oklch(86% 0.010 24)",
+          "oklch(95% 0.004 24)"
+        ]
+      },
+      "slate-900": {
+        "role": "neutral",
+        "displayName": "Prussian Slate Deep",
+        "canonical": "oklch(28.1% 0.041 255)",
+        "tonalRamp": [
+          "oklch(18% 0.018 255)",
+          "oklch(28% 0.029 255)",
+          "oklch(39% 0.037 255)",
+          "oklch(50% 0.041 255)",
+          "oklch(62% 0.037 255)",
+          "oklch(74% 0.029 255)",
+          "oklch(86% 0.018 255)",
+          "oklch(95% 0.007 255)"
+        ]
+      },
+      "slate-800": {
+        "role": "neutral",
+        "displayName": "Prussian Slate Mid",
+        "canonical": "oklch(32.0% 0.046 254)",
+        "tonalRamp": [
+          "oklch(18% 0.021 254)",
+          "oklch(28% 0.032 254)",
+          "oklch(39% 0.041 254)",
+          "oklch(50% 0.046 254)",
+          "oklch(62% 0.042 254)",
+          "oklch(74% 0.033 254)",
+          "oklch(86% 0.021 254)",
+          "oklch(95% 0.008 254)"
+        ]
+      },
+      "slate-700": {
+        "role": "neutral",
+        "displayName": "Prussian Slate Hover",
+        "canonical": "oklch(38.4% 0.055 253)",
+        "tonalRamp": [
+          "oklch(18% 0.025 253)",
+          "oklch(28% 0.038 253)",
+          "oklch(39% 0.049 253)",
+          "oklch(50% 0.055 253)",
+          "oklch(62% 0.050 253)",
+          "oklch(74% 0.039 253)",
+          "oklch(86% 0.025 253)",
+          "oklch(95% 0.010 253)"
+        ]
+      },
+      "slate-600": {
+        "role": "neutral",
+        "displayName": "Prussian Slate Rule",
+        "canonical": "oklch(46.4% 0.060 253)",
+        "tonalRamp": [
+          "oklch(18% 0.027 253)",
+          "oklch(28% 0.042 253)",
+          "oklch(39% 0.054 253)",
+          "oklch(50% 0.060 253)",
+          "oklch(62% 0.055 253)",
+          "oklch(74% 0.043 253)",
+          "oklch(86% 0.027 253)",
+          "oklch(95% 0.011 253)"
+        ]
+      },
+      "slate-text": {
+        "role": "neutral",
+        "displayName": "Archival Ivory Text",
+        "canonical": "oklch(96.5% 0.010 87)",
+        "tonalRamp": [
+          "oklch(18% 0.004 87)",
+          "oklch(28% 0.007 87)",
+          "oklch(39% 0.009 87)",
+          "oklch(50% 0.010 87)",
+          "oklch(62% 0.009 87)",
+          "oklch(74% 0.007 87)",
+          "oklch(86% 0.004 87)",
+          "oklch(95% 0.002 87)"
+        ]
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Ice Muted",
+        "canonical": "oklch(87.2% 0.032 251)",
+        "tonalRamp": [
+          "oklch(18% 0.014 251)",
+          "oklch(28% 0.022 251)",
+          "oklch(39% 0.029 251)",
+          "oklch(50% 0.032 251)",
+          "oklch(62% 0.030 251)",
+          "oklch(74% 0.023 251)",
+          "oklch(86% 0.014 251)",
+          "oklch(95% 0.006 251)"
+        ]
+      },
+      "plate-white": {
+        "role": "neutral",
+        "displayName": "Cotton Plate White",
+        "canonical": "oklch(100.0% 0 0)",
+        "tonalRamp": [
+          "oklch(18% 0 0)",
+          "oklch(28% 0 0)",
+          "oklch(39% 0 0)",
+          "oklch(50% 0 0)",
+          "oklch(62% 0 0)",
+          "oklch(74% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(95% 0 0)"
+        ]
+      },
+      "stone-50": {
+        "role": "neutral",
+        "displayName": "Folio Cream",
+        "canonical": "oklch(97.9% 0.007 89)",
+        "tonalRamp": [
+          "oklch(18% 0.003 89)",
+          "oklch(28% 0.005 89)",
+          "oklch(39% 0.006 89)",
+          "oklch(50% 0.007 89)",
+          "oklch(62% 0.006 89)",
+          "oklch(74% 0.005 89)",
+          "oklch(86% 0.003 89)",
+          "oklch(95% 0.001 89)"
+        ]
+      },
+      "stone-100": {
+        "role": "neutral",
+        "displayName": "Drafting Vellum",
+        "canonical": "oklch(95.3% 0.013 87)",
+        "tonalRamp": [
+          "oklch(18% 0.006 87)",
+          "oklch(28% 0.009 87)",
+          "oklch(39% 0.011 87)",
+          "oklch(50% 0.013 87)",
+          "oklch(62% 0.012 87)",
+          "oklch(74% 0.009 87)",
+          "oklch(86% 0.006 87)",
+          "oklch(95% 0.002 87)"
+        ]
+      },
+      "stone-150": {
+        "role": "neutral",
+        "displayName": "Archival Stone Bed",
+        "canonical": "oklch(91.4% 0.019 86)",
+        "tonalRamp": [
+          "oklch(18% 0.008 86)",
+          "oklch(28% 0.013 86)",
+          "oklch(39% 0.017 86)",
+          "oklch(50% 0.019 86)",
+          "oklch(62% 0.017 86)",
+          "oklch(74% 0.013 86)",
+          "oklch(86% 0.008 86)",
+          "oklch(95% 0.003 86)"
+        ]
+      },
+      "stone-200": {
+        "role": "neutral",
+        "displayName": "Stone Hairline Light",
+        "canonical": "oklch(87.2% 0.020 85)",
+        "tonalRamp": [
+          "oklch(18% 0.009 85)",
+          "oklch(28% 0.014 85)",
+          "oklch(39% 0.018 85)",
+          "oklch(50% 0.020 85)",
+          "oklch(62% 0.019 85)",
+          "oklch(74% 0.015 85)",
+          "oklch(86% 0.009 85)",
+          "oklch(95% 0.004 85)"
+        ]
+      },
+      "stone-300": {
+        "role": "neutral",
+        "displayName": "Stone Hairline",
+        "canonical": "oklch(81.3% 0.022 83)",
+        "tonalRamp": [
+          "oklch(18% 0.010 83)",
+          "oklch(28% 0.016 83)",
+          "oklch(39% 0.020 83)",
+          "oklch(50% 0.022 83)",
+          "oklch(62% 0.021 83)",
+          "oklch(74% 0.016 83)",
+          "oklch(86% 0.010 83)",
+          "oklch(95% 0.004 83)"
+        ]
+      },
+      "ink-900": {
+        "role": "neutral",
+        "displayName": "Carbon Ink",
+        "canonical": "oklch(25.2% 0.029 253)",
+        "tonalRamp": [
+          "oklch(18% 0.013 253)",
+          "oklch(28% 0.020 253)",
+          "oklch(39% 0.026 253)",
+          "oklch(50% 0.029 253)",
+          "oklch(62% 0.027 253)",
+          "oklch(74% 0.021 253)",
+          "oklch(86% 0.013 253)",
+          "oklch(95% 0.005 253)"
+        ]
+      },
+      "ink-700": {
+        "role": "neutral",
+        "displayName": "Slate Graphite",
+        "canonical": "oklch(37.4% 0.037 253)",
+        "tonalRamp": [
+          "oklch(18% 0.017 253)",
+          "oklch(28% 0.026 253)",
+          "oklch(39% 0.033 253)",
+          "oklch(50% 0.037 253)",
+          "oklch(62% 0.034 253)",
+          "oklch(74% 0.026 253)",
+          "oklch(86% 0.017 253)",
+          "oklch(95% 0.007 253)"
+        ]
+      },
+      "ink-600": {
+        "role": "neutral",
+        "displayName": "Muted Drafting Ink",
+        "canonical": "oklch(46.6% 0.033 253)",
+        "tonalRamp": [
+          "oklch(18% 0.015 253)",
+          "oklch(28% 0.023 253)",
+          "oklch(39% 0.029 253)",
+          "oklch(50% 0.033 253)",
+          "oklch(62% 0.030 253)",
+          "oklch(74% 0.024 253)",
+          "oklch(86% 0.015 253)",
+          "oklch(95% 0.006 253)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Top command bar application wordmark (P2PP)."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "PostScript inspector pane heading and empty-plate prompt title."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Base UI document copy and empty-plate helper descriptions."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Command bar actions, selects, parameter strip controls, and tool captions."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Live syntax-tinted PostScript source listing with tabular numerals."
+      },
+      "mono-metric": {
+        "displayName": "Mono Metric",
+        "purpose": "Tabular-numeral point readouts, segmented operators, plate ledger IDs, and status bar metrics."
+      }
+    },
+    "shadows": [
+      {
+        "name": "plate",
+        "value": "0 14px 30px rgba(27, 42, 61, 0.14), 0 2px 6px rgba(27, 42, 61, 0.08)",
+        "purpose": "Physical ambient and contact shadow lifting the cotton-white drawing plate off the warm stone bed."
+      },
+      {
+        "name": "empty-card",
+        "value": "0 6px 18px rgba(27, 42, 61, 0.08)",
+        "purpose": "Subtle lift for the dismissible onboarding card centered on an empty plate."
+      },
+      {
+        "name": "toast",
+        "value": "0 8px 20px rgba(20, 33, 49, 0.25)",
+        "purpose": "Elevates the non-blanketing status toast above the bottom status bar."
+      },
+      {
+        "name": "swatch-active-ring",
+        "value": "0 0 0 2px #a34d20",
+        "purpose": "Crisp exterior copperplate selection halo outside the white border of the active ink swatch."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-out",
+        "value": "cubic-bezier(0.22, 1, 0.36, 1)",
+        "purpose": "Primary calm deceleration curve for control state transitions, highlights, and toast reveal."
+      },
+      {
+        "name": "duration-press",
+        "value": "120ms",
+        "purpose": "Tactile 1px press response on header action buttons."
+      },
+      {
+        "name": "duration-control",
+        "value": "150ms",
+        "purpose": "Standard background, border, and color transition for buttons, tool tiles, chips, and code blocks."
+      },
+      {
+        "name": "duration-overlay",
+        "value": "180ms",
+        "purpose": "Opacity and reveal timing for empty-plate prompt fade and floating status toast."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "mobile-max",
+        "value": "959px"
+      },
+      {
+        "name": "desktop-min",
+        "value": "960px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Export Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary copperplate action in the dark Prussian slate command bar for saving standard PostScript (.ps).",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M10 3.5V13\" /><path d=\"M6.5 9.5L10 13L13.5 9.5\" /><path d=\"M4 16.5H16\" /></svg><span>.ps 保存</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 11px; background: var(--copper-500, #a34d20); border: 1px solid var(--copper-500, #a34d20); border-radius: 4px; color: var(--plate-white, #ffffff); font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 0.8rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform 120ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-btn-primary:hover { background: var(--copper-600, #8c3d16); border-color: var(--copper-600, #8c3d16); } .ds-btn-primary:active { transform: translateY(1px); } .ds-btn-primary:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Chrome Action Button",
+      "kind": "button",
+      "refersTo": "button-chrome",
+      "description": "Default dark-slate command bar button for Undo, Redo, Copy, and .eps export.",
+      "html": "<button type=\"button\" class=\"ds-btn-chrome\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"7\" y=\"7\" width=\"10\" height=\"10\" rx=\"1.5\" /><path d=\"M13 7V4.5A1.5 1.5 0 0 0 11.5 3H4.5A1.5 1.5 0 0 0 3 4.5V11.5A1.5 1.5 0 0 0 4.5 13H7\" /></svg><span>コピー</span></button>",
+      "css": ".ds-btn-chrome { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 11px; background: var(--slate-800, #22344a); border: 1px solid var(--slate-600, #415b7a); border-radius: 4px; color: var(--slate-text, #f6f3ec); font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 0.8rem; font-weight: 500; white-space: nowrap; cursor: pointer; transition: background 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform 120ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-btn-chrome:hover { background: var(--slate-700, #2e4560); border-color: var(--slate-muted, #c6d7ea); } .ds-btn-chrome:active { transform: translateY(1px); } .ds-btn-chrome:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Armed Clear Danger Button",
+      "kind": "button",
+      "refersTo": "button-danger-armed",
+      "description": "Two-step destructive confirmation button in the isolated danger slot of the command bar.",
+      "html": "<button type=\"button\" class=\"ds-btn-danger-armed\"><svg width=\"15\" height=\"15\" viewBox=\"0 0 20 20\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M4.5 6H15.5\" /><path d=\"M8 6V4H12V6\" /><path d=\"M6.5 6L7.2 16H12.8L13.5 6\" /></svg><span>もう一度押して消去</span></button>",
+      "css": ".ds-btn-danger-armed { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 11px; background: var(--danger-500, #c43b31); border: 1px solid var(--danger-500, #c43b31); border-radius: 4px; color: var(--plate-white, #ffffff); font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 0.8rem; font-weight: 600; white-space: nowrap; cursor: pointer; transition: opacity 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), transform 120ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-btn-danger-armed:hover { opacity: 0.92; } .ds-btn-danger-armed:active { transform: translateY(1px); } .ds-btn-danger-armed:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Tool Rail Tile",
+      "kind": "button",
+      "refersTo": "tool-tile-active",
+      "description": "Vertical stacked icon+label drawing tool button on the Prussian slate rail, elevating active selection in copperplate umber.",
+      "html": "<div class=\"ds-rail-sample\"><button type=\"button\" class=\"ds-tool-tile ds-is-active\" aria-pressed=\"true\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M16.5 3.5L20.5 7.5L8.5 19.5L4 20.5L5 16L16.5 3.5Z\" /><path d=\"M14 6L18 10\" /></svg><span>ペン</span></button><button type=\"button\" class=\"ds-tool-tile\" aria-pressed=\"false\"><svg width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><rect x=\"4.5\" y=\"6\" width=\"15\" height=\"12\" rx=\"1\" /></svg><span>矩形</span></button></div>",
+      "css": ".ds-rail-sample { display: inline-flex; gap: 6px; padding: 8px; background: var(--slate-800, #22344a); border-radius: 4px; } .ds-tool-tile { width: 58px; height: 50px; border-radius: 4px; border: 1px solid transparent; background: transparent; color: var(--slate-muted, #c6d7ea); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-tool-tile:hover { background: var(--slate-700, #2e4560); color: var(--slate-text, #f6f3ec); } .ds-tool-tile.ds-is-active { background: var(--copper-500, #a34d20); border-color: #d98254; color: var(--plate-white, #ffffff); font-weight: 600; } .ds-tool-tile:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Segmented Format Switch",
+      "kind": "nav",
+      "refersTo": "segmented-option-steel-active",
+      "description": "Archival steel monospace segmented switch used in the inspector header for .ps / .eps output mode.",
+      "html": "<div class=\"ds-seg-steel\" role=\"group\" aria-label=\"ファイル形式\"><button type=\"button\" class=\"ds-seg-btn ds-is-active\" aria-pressed=\"true\">.ps</button><button type=\"button\" class=\"ds-seg-btn\" aria-pressed=\"false\">.eps</button></div>",
+      "css": ".ds-seg-steel { display: inline-flex; border: 1px solid var(--steel-600, #335c81); border-radius: 4px; overflow: hidden; background: var(--plate-white, #ffffff); } .ds-seg-btn { border: 0; background: transparent; color: var(--ink-700, #334254); padding: 4px 9px; font-family: var(--font-mono, \"JetBrains Mono\", Consolas, monospace); font-variant-numeric: tabular-nums; font-size: 0.78rem; font-weight: 500; cursor: pointer; transition: background 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-seg-btn + .ds-seg-btn { border-left: 1px solid var(--steel-600, #335c81); } .ds-seg-btn:hover:not(.ds-is-active) { background: var(--stone-100, #f3efe6); } .ds-seg-btn.ds-is-active { background: var(--steel-600, #335c81); color: var(--plate-white, #ffffff); font-weight: 600; } .ds-seg-btn:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: -2px; }"
+    },
+    {
+      "name": "Workbench Toggle Chip",
+      "kind": "chip",
+      "refersTo": "toggle-chip-active",
+      "description": "Light stone toggle button for grid, BoundingBox overlay, and PostScript comment annotations.",
+      "html": "<div class=\"ds-chip-row\"><button type=\"button\" class=\"ds-toggle-chip ds-is-active\" aria-pressed=\"true\">グリッド</button><button type=\"button\" class=\"ds-toggle-chip\" aria-pressed=\"false\">BBox</button></div>",
+      "css": ".ds-chip-row { display: inline-flex; gap: 6px; } .ds-toggle-chip { height: 28px; padding: 0 9px; border: 1px solid var(--stone-300, #c9c1b2); border-radius: 4px; background: var(--plate-white, #ffffff); color: var(--ink-700, #334254); font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 0.78rem; font-weight: 500; cursor: pointer; transition: background 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), color 150ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-toggle-chip:hover { border-color: var(--ink-600, #4d5b6c); } .ds-toggle-chip.ds-is-active { background: var(--steel-100, #e6eef4); border-color: var(--steel-600, #335c81); color: var(--steel-700, #21486b); font-weight: 600; } .ds-toggle-chip:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Header Paper Preset Select",
+      "kind": "input",
+      "refersTo": "select-chrome",
+      "description": "Dark Prussian slate native select in the top command bar for switching PostScript paper dimensions or loading sample plates.",
+      "html": "<select class=\"ds-select-chrome\" aria-label=\"用紙サイズ\"><option>4:3 プレート (640×480 pt)</option><option>A4 横 (842×595 pt)</option><option>正方形 (500×500 pt)</option></select>",
+      "css": ".ds-select-chrome { height: 32px; padding: 0 10px; background: var(--slate-800, #22344a); color: var(--slate-text, #f6f3ec); border: 1px solid var(--slate-600, #415b7a); border-radius: 4px; font-family: var(--font-sans, \"BIZ UDPGothic\", sans-serif); font-size: 0.8rem; cursor: pointer; transition: background 160ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 160ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-select-chrome:hover { background: var(--slate-700, #2e4560); border-color: var(--slate-muted, #c6d7ea); } .ds-select-chrome:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: 2px; }"
+    },
+    {
+      "name": "Plate Ledger Entry Chip",
+      "kind": "custom",
+      "refersTo": "ledger-chip-selected",
+      "description": "Numbered stroke catalog chip (#01..#N) with ink dot, tabular label, and inline delete button synced 1:1 with canvas and code.",
+      "html": "<div class=\"ds-ledger-row\"><div class=\"ds-ledger-chip\"><button type=\"button\" class=\"ds-ledger-main\"><span class=\"ds-ledger-dot\" style=\"background:#1b2a3d\"></span><span>#01 矩形</span></button><button type=\"button\" class=\"ds-ledger-del\" aria-label=\"#01 矩形 を削除\"><svg width=\"11\" height=\"11\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M3 3l6 6M9 3L3 9\"/></svg></button></div><div class=\"ds-ledger-chip ds-is-selected\"><button type=\"button\" class=\"ds-ledger-main\"><span class=\"ds-ledger-dot\" style=\"background:#a34d20\"></span><span>#04 フリーハンド</span></button><button type=\"button\" class=\"ds-ledger-del\" aria-label=\"#04 フリーハンド を削除\"><svg width=\"11\" height=\"11\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><path d=\"M3 3l6 6M9 3L3 9\"/></svg></button></div></div>",
+      "css": ".ds-ledger-row { display: inline-flex; gap: 6px; padding: 8px 10px; background: var(--stone-100, #f3efe6); border-radius: 4px; } .ds-ledger-chip { display: inline-flex; align-items: center; height: 26px; background: var(--plate-white, #ffffff); border: 1px solid var(--stone-300, #c9c1b2); border-radius: 3px; overflow: hidden; transition: border-color 140ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), background 140ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-ledger-chip:hover { border-color: var(--copper-500, #a34d20); background: var(--copper-100, #f4e6db); } .ds-ledger-chip.ds-is-selected { border-color: var(--copper-500, #a34d20); background: var(--copper-500, #a34d20); } .ds-ledger-main { display: inline-flex; align-items: center; gap: 6px; padding: 0 8px; height: 100%; border: 0; background: transparent; font-family: var(--font-mono, \"JetBrains Mono\", Consolas, monospace); font-variant-numeric: tabular-nums; font-size: 11.5px; font-weight: 500; color: var(--ink-900, #182330); cursor: pointer; } .ds-ledger-chip.ds-is-selected .ds-ledger-main { color: var(--plate-white, #ffffff); font-weight: 600; } .ds-ledger-dot { width: 8px; height: 8px; border-radius: 50%; border: 1px solid rgba(255, 255, 255, 0.75); flex-shrink: 0; } .ds-ledger-del { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 100%; border: 0; border-left: 1px solid var(--stone-200, #dbd4c6); background: transparent; color: var(--ink-600, #4d5b6c); cursor: pointer; } .ds-ledger-del:hover { background: var(--danger-100, #fce8e6); color: var(--danger-500, #c43b31); } .ds-ledger-chip.ds-is-selected .ds-ledger-del { border-left-color: rgba(255, 255, 255, 0.28); color: #f6e7dc; } .ds-ledger-chip.ds-is-selected .ds-ledger-del:hover { background: var(--copper-600, #8c3d16); color: var(--plate-white, #ffffff); } .ds-ledger-main:focus-visible, .ds-ledger-del:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: -2px; }"
+    },
+    {
+      "name": "Live PostScript Code Block",
+      "kind": "custom",
+      "refersTo": "code-block-selected",
+      "description": "Interactive syntax-tinted PostScript stroke block on folio cream paper with copperplate selection highlight.",
+      "html": "<div class=\"ds-ps-block ds-is-selected\" tabindex=\"0\"><span class=\"ds-tok-cm\">% [#04] Freehand (curveto)</span>\n<span class=\"ds-tok-num\">0.639</span> <span class=\"ds-tok-num\">0.302</span> <span class=\"ds-tok-num\">0.125</span> <span class=\"ds-tok-color\">setrgbcolor</span>\n<span class=\"ds-tok-num\">3.5</span> <span class=\"ds-tok-op\">setlinewidth</span> <span class=\"ds-tok-op\">newpath</span>\n<span class=\"ds-tok-num\">89.6</span> <span class=\"ds-tok-num\">153.6</span> <span class=\"ds-tok-op\">moveto</span>\n<span class=\"ds-tok-op\">stroke</span></div>",
+      "css": ".ds-ps-block { padding: 6px 16px; background: var(--stone-50, #faf8f3); border-top: 1px solid transparent; border-bottom: 1px solid transparent; font-family: var(--font-mono, \"JetBrains Mono\", Consolas, monospace); font-variant-numeric: tabular-nums; font-size: 0.79rem; line-height: 1.62; color: var(--ink-900, #182330); white-space: pre; cursor: pointer; transition: background 140ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)), border-color 140ms var(--ease-out, cubic-bezier(0.22, 1, 0.36, 1)); } .ds-ps-block:hover { background: #f5ebe3; border-top-color: var(--copper-200, #ddb59b); border-bottom-color: var(--copper-200, #ddb59b); } .ds-ps-block.ds-is-selected { background: var(--copper-100, #f4e6db); border-top-color: var(--copper-500, #a34d20); border-bottom-color: var(--copper-500, #a34d20); } .ds-ps-block:focus-visible { outline: 2px solid var(--copper-500, #a34d20); outline-offset: -2px; } .ds-tok-cm { color: var(--ink-600, #4d5b6c); } .ds-tok-op { color: var(--steel-700, #21486b); font-weight: 600; } .ds-tok-color { color: var(--copper-600, #8c3d16); font-weight: 600; } .ds-tok-num { color: var(--ink-900, #182330); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "Archival Print Folio",
+    "overview": "P2PP treats browser-based drawing and real-time PostScript generation as a single physical craft table modeled on intaglio printmaking plates and archival specimen sheets. Deep Prussian slate command chrome frames the outer perimeter of the viewport, enclosing a warm archival stone drafting bed that holds a pure cotton-white drawing plate beside a pale cream-folio PostScript listing. Every stroke committed to the plate is indexed as a numbered catalog entry (#01, #02, …) synced 1:1 with live syntax-tinted PostScript path blocks and bi-directional copperplate cross-highlighting.\n\nThe visual system is calibrated for high-density, zero-scroll Operate-mode work without falling into either a dark-charcoal IDE/Figma clone or a bare pastel paint applet. High-contrast plane shifts separate drafting chrome from paper surfaces, crisp hairline edges define the print plate and rulers, and warm copperplate umber directs attention strictly to active tools, the bottom-left (0, 0) pt PostScript origin, primary .ps export, and focused path blocks. Built to execute statically with zero build steps or external network calls, the system relies on local-first Japanese and Latin workhorse fonts and self-contained inline vector iconography.",
+    "keyCharacteristics": [
+      "Dark Prussian slate perimeter chrome framing a bright warm-stone drafting workbench and pure cotton-white drawing plate.",
+      "Exclusive Copperplate Umber focus voice paired with cool Archival Steel for PostScript operators, technical toggles, and geometry overlays.",
+      "1:1 synchronized plate ledger (#01–#N), interactive PostScript blocks, and canvas anchor/halo overlays.",
+      "Zero-dependency local Japanese + Latin UI sans and tabular-numeral monospace for jitter-free PostScript coordinate readouts.",
+      "Crisp architectural 0px plate/proof geometry contrasted with utilitarian 4px interactive controls and a single physical drop shadow lifting the drawing plate."
+    ],
+    "rules": [
+      {
+        "name": "The Copperplate Singularity Rule",
+        "body": "Copperplate Umber (#a34d20) is reserved exclusively for active tool selection, primary .ps export, focus rings, the bottom-left (0, 0) pt origin marker, and 1:1 stroke/code cross-highlighting; resting sliders, toggle chips, and format switches use Archival Steel so the primary focal voice never dilutes.",
+        "section": "colors"
+      },
+      {
+        "name": "The Plane-Contrast Rule",
+        "body": "Major studio zones separate through luminance and temperature shifts — dark Prussian slate chrome (#1b2a3d / #22344a) against warm stone (#e8e2d5 / #faf8f3) and cotton plate white (#ffffff) — anchored by deliberate 2px structural seams (#a34d20 below the header and #1b2a3d left of the inspector) rather than faint gray-on-gray nesting.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Coordinate Rule",
+        "body": "Every live coordinate, point value, plate index, status counter, and PostScript source line enforces font-variant-numeric: tabular-nums in the monospace stack so numbers never jitter horizontally during pointer movement.",
+        "section": "typography"
+      },
+      {
+        "name": "The Offline Foundry Rule",
+        "body": "Type stacks use local-first Japanese and Latin workhorse fonts with system fallbacks and zero external font CDN calls, guaranteeing immediate offline startup under static hosting.",
+        "section": "typography"
+      },
+      {
+        "name": "The Physical Plate Lift Rule",
+        "body": "Chrome panels, toolbars, and the PostScript inspector stay flat at rest; drop shadows appear only on the physical drawing plate and transient overlays so the canvas remains the unmistakable focal plane.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do keep Copperplate Umber (#a34d20) exclusive to active tool selection, primary .ps export, focus rings, the bottom-left (0, 0) pt origin marker, and 1:1 stroke/code cross-highlighting; assign Archival Steel (#335c81) to technical switches, resting sliders, and PostScript operators.",
+      "Do enforce font-variant-numeric: tabular-nums and the monospace stack on every live coordinate, point measurement, plate index, status counter, and PostScript code block.",
+      "Do preserve 0px square edges on the drawing plate, point rulers, and PostScript code blocks, paired with uniform 4px (3px on dense swatches/ledger chips) radii on interactive controls.",
+      "Do synchronize hover and selection across all three surfaces simultaneously — plate ledger chip, PostScript code block, and canvas stroke overlay.",
+      "Do isolate destructive actions behind a vertical divider and two-step arming (全消去 → もう一度押して消去) instead of interrupting workflows with modal confirmation dialogs.",
+      "Do preserve zero-scroll 100dvh viewport framing on desktop (>= 960px) and switch structurally to tabbed Canvas/PostScript views with a compact bottom dock below 960px."
+    ],
+    "donts": [
+      "Don't replace the warm archival stone workbench (#e8e2d5) or cotton-white drawing plate (#ffffff) with a dark-charcoal IDE or Figma-clone canvas.",
+      "Don't add external webfont CDN imports or build-step tooling that break offline static execution.",
+      "Don't apply drop shadows to flat chrome panels, tool rails, or inspector panes; reserve --shadow-plate for the physical drawing plate and light ambient shadows for transient overlays.",
+      "Don't tint resting sliders, grid toggles, or .ps/.eps format switches in Copperplate Umber — keep resting technical controls neutral or Archival Steel.",
+      "Don't leave raw OS white chrome frames on native <input type=\"color\"> pickers or substitute glyph/icon fonts for inline stroke SVGs (1.75 stroke-width)."
+    ]
+  }
+}

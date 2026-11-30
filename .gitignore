@@ -1,0 +1,12 @@
+# Impeccable runtime / machine-local files (keep PRODUCT.md, DESIGN.md, .impeccable/config.json, .impeccable/surfaces/, .impeccable/design.json)
+.impeccable/questions/
+.impeccable/mocks/
+.impeccable/review/
+.impeccable/build/
+.impeccable/reference/
+.impeccable/config.local.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.log
