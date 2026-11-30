@@ -106,6 +106,7 @@ class P2PSApp {
       curveMode: 'curveto', // 'curveto' | 'lineto'
       simplifyTolerance: 1.5,
       format: 'ps',         // 'ps' | 'eps'
+      integerOutput: false,
       includeComments: true,
       showGrid: true,
       showBBox: false,
@@ -177,6 +178,7 @@ class P2PSApp {
 
       // Inspector
       formatBtns: Array.from(document.querySelectorAll('[data-format]')),
+      integerToggle: $('integerToggle'),
       commentsToggle: $('commentsToggle'),
       ledgerEl: $('plateLedger'),
       codePre: $('psCodeOutput'),
@@ -395,6 +397,7 @@ class P2PSApp {
       format,
       curveMode: this.state.curveMode,
       simplifyTolerance: this.state.simplifyTolerance,
+      precision: this.state.integerOutput ? 0 : 1,
       includeComments: this.state.includeComments,
       lineCap: this.state.lineCap,
       lineJoin: this.state.lineJoin,
@@ -552,6 +555,13 @@ class P2PSApp {
       });
     });
 
+    // Integer output toggle
+    this.el.integerToggle?.addEventListener('click', () => {
+      this.state.integerOutput = !this.state.integerOutput;
+      this._saveDraft();
+      this._syncAll();
+    });
+
     // Comments toggle
     this.el.commentsToggle.addEventListener('click', () => {
       this.state.includeComments = !this.state.includeComments;
@@ -639,7 +649,8 @@ class P2PSApp {
       this.el.statusCursor.textContent = 'X — pt  Y — pt';
       return;
     }
-    this.el.statusCursor.textContent = `X ${pt.x.toFixed(1)} pt  Y ${pt.y.toFixed(1)} pt`;
+    const digits = this.state.integerOutput ? 0 : 1;
+    this.el.statusCursor.textContent = `X ${pt.x.toFixed(digits)} pt  Y ${pt.y.toFixed(digits)} pt`;
   }
 
   _updateEmptyState() {
@@ -721,6 +732,12 @@ class P2PSApp {
       btn.setAttribute('aria-pressed', String(active));
     });
 
+    // Integer output toggle
+    if (this.el.integerToggle) {
+      this.el.integerToggle.classList.toggle('is-active', this.state.integerOutput);
+      this.el.integerToggle.setAttribute('aria-pressed', String(this.state.integerOutput));
+    }
+
     // Comments toggle
     this.el.commentsToggle.classList.toggle('is-active', this.state.includeComments);
     this.el.commentsToggle.setAttribute('aria-pressed', String(this.state.includeComments));
@@ -743,6 +760,7 @@ class P2PSApp {
       format: this.state.format,
       curveMode: this.state.curveMode,
       simplifyTolerance: this.state.simplifyTolerance,
+      precision: this.state.integerOutput ? 0 : 1,
       includeComments: this.state.includeComments,
       lineCap: this.state.lineCap,
       lineJoin: this.state.lineJoin,
@@ -904,6 +922,7 @@ class P2PSApp {
         curveMode: this.state.curveMode,
         simplifyTolerance: this.state.simplifyTolerance,
         format: this.state.format,
+        integerOutput: this.state.integerOutput,
         includeComments: this.state.includeComments,
         lineCap: this.state.lineCap,
         hintDismissed: this.state.hintDismissed,
@@ -933,6 +952,9 @@ class P2PSApp {
       }
       if (saved.format === 'ps' || saved.format === 'eps') {
         this.state.format = saved.format;
+      }
+      if (typeof saved.integerOutput === 'boolean') {
+        this.state.integerOutput = saved.integerOutput;
       }
       if (typeof saved.includeComments === 'boolean') {
         this.state.includeComments = saved.includeComments;

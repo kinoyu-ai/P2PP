@@ -129,7 +129,9 @@ export function compilePostScript(items, options) {
   headerLines.push('%%Title: Untitled Plate');
   headerLines.push(`%%BoundingBox: ${bboxForHeader}`);
   if (format === 'eps') {
-    headerLines.push(`%%HiResBoundingBox: ${hiResStr}`);
+    if (precision > 0) {
+      headerLines.push(`%%HiResBoundingBox: ${hiResStr}`);
+    }
   } else {
     headerLines.push(`%%DocumentMedia: Plate ${Math.round(widthPt)} ${Math.round(heightPt)} 0 () ()`);
     headerLines.push('%%Pages: 1');
@@ -159,7 +161,8 @@ export function compilePostScript(items, options) {
     const fillEnabled = Boolean(item.fillEnabled) && (item.type === 'rect' || item.type === 'ellipse');
     const [sr, sg, sb] = hexToRgbNormalized(item.color);
     const [fr, fg, fb] = hexToRgbNormalized(item.fillColor || item.color);
-    const lw = fmt(item.lineWidth || 2, 1);
+    const rawLw = item.lineWidth || 2;
+    const lw = precision === 0 ? fmt(Math.max(1, Math.round(rawLw)), 0) : fmt(rawLw, 1);
 
     if (item.type === 'freehand') {
       const raw = dedupePoints(item.points);
@@ -173,7 +176,8 @@ export function compilePostScript(items, options) {
 
       if (pts.length === 1) {
         // Single dot rendered as a filled circle of diameter = lineWidth
-        const radius = fmt(Math.max(0.5, (item.lineWidth || 2) / 2), precision);
+        const rawRadius = Math.max(0.5, rawLw / 2);
+        const radius = precision === 0 ? fmt(Math.max(1, Math.round(rawRadius)), 0) : fmt(rawRadius, precision);
         lines.push(`${fmt(pts[0].x, precision)} ${fmt(pts[0].y, precision)} ${radius} 0 360 arc`);
         lines.push('fill');
         operatorCount += 2;
@@ -210,10 +214,14 @@ export function compilePostScript(items, options) {
       lines.push('stroke');
       operatorCount += 6;
     } else if (item.type === 'rect') {
-      const rx = Math.min(item.x, item.x + item.w);
-      const ry = Math.min(item.y, item.y + item.h);
-      const rw = Math.abs(item.w);
-      const rh = Math.abs(item.h);
+      const minX = Math.min(item.x, item.x + item.w);
+      const minY = Math.min(item.y, item.y + item.h);
+      const maxX = Math.max(item.x, item.x + item.w);
+      const maxY = Math.max(item.y, item.y + item.h);
+      const rx = precision === 0 ? Math.round(minX) : minX;
+      const ry = precision === 0 ? Math.round(minY) : minY;
+      const rw = precision === 0 ? Math.max(1, Math.round(maxX) - rx) : Math.abs(item.w);
+      const rh = precision === 0 ? Math.max(1, Math.round(maxY) - ry) : Math.abs(item.h);
 
       lines.push('newpath');
       lines.push(`${fmt(rx, precision)} ${fmt(ry, precision)} moveto`);
@@ -235,8 +243,8 @@ export function compilePostScript(items, options) {
         operatorCount += 3;
       }
     } else if (item.type === 'ellipse') {
-      const rx = Math.max(0.5, Math.abs(item.rx));
-      const ry = Math.max(0.5, Math.abs(item.ry));
+      const rx = precision === 0 ? Math.max(1, Math.round(Math.abs(item.rx))) : Math.max(0.5, Math.abs(item.rx));
+      const ry = precision === 0 ? Math.max(1, Math.round(Math.abs(item.ry))) : Math.max(0.5, Math.abs(item.ry));
       const isCircle = Math.abs(rx - ry) < 0.05;
 
       lines.push('newpath');
