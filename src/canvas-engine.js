@@ -17,6 +17,8 @@ import {
   constrainSquare,
   collectSnapTargets,
   findSnapTarget,
+  computeArcFromThreePoints,
+  findTextItemAt,
   getItemBounds,
   hitTestShape,
   eraseFromFreehand,
@@ -56,6 +58,10 @@ export class PlateCanvasEngine {
     this.activePointerId = null;
     this.draftItem = null;
     this.polylineDraft = null;
+    this.arcDraft = null; // null | { step: 1, p1 } | { step: 2, p1, p2 }
+    this.draggingText = null;
+    this.lastTextClickTime = 0;
+    this.lastTextClickId = null;
     this.dragStartPs = null;
     this.cursorPs = null;
     this.activeSnap = null;
@@ -85,6 +91,20 @@ export class PlateCanvasEngine {
 
   hasActivePolyline() {
     return Boolean(this.polylineDraft && this.polylineDraft.points.length > 0);
+  }
+
+  hasActiveArc() {
+    return Boolean(this.arcDraft);
+  }
+
+  cancelArc() {
+    if (!this.arcDraft) return false;
+    this.arcDraft = null;
+    this.clearSnap();
+    this.callbacks.onArcStateChange?.(null);
+    this.callbacks.onDraftChange?.(null);
+    this.render();
+    return true;
   }
 
   getActivePolylineCount() {
@@ -178,11 +198,11 @@ export class PlateCanvasEngine {
     return this.canvasToPs(px, py);
   }
 
-  _getSnapTargets() {
+  _getSnapTargets(excludeId = null) {
     if (!this.state || !this.state.snapEnabled || this.state.tool === 'eraser') {
       return [];
     }
-    const targets = collectSnapTargets(this.state.items, this.state.sampleStep);
+    const targets = collectSnapTargets(this.state.items, this.state.sampleStep, excludeId);
 
     // Add active polyline start point so users can snap-close a polygon effortlessly
     if (this.polylineDraft && this.polylineDraft.points.length >= 3) {
@@ -220,10 +240,9 @@ export class PlateCanvasEngine {
     return targets;
   }
 
-  _resolvePoint(rawPt, { altKey = false, shiftKey = false, anchorPt = null, mode = 'free' } = {}) {
+  _resolvePoint(rawPt, { altKey = false, shiftKey = false, anchorPt = null, mode = 'free', excludeId = null } = {}) {
     if (!this.state) return { pt: rawPt, snap: null };
 
-    // Apply Shift geometric constraint first when dragging
     let candidate = rawPt;
     if (shiftKey && anchorPt) {
       if (mode === 'angle45') {
@@ -237,9 +256,8 @@ export class PlateCanvasEngine {
       return { pt: candidate, snap: null };
     }
 
-    const targets = this._getSnapTargets();
+    const targets = this._getSnapTargets(excludeId);
     const radiusPt = SNAP_RADIUS_PX / this.scale;
-    // Check magnetic snap against raw pointer (and constrained point)
     const snap = findSnapTarget(rawPt, targets, radiusPt);
     if (snap) {
       return { pt: { x: snap.x, y: snap.y }, snap };
@@ -310,6 +328,10 @@ export class PlateCanvasEngine {
       if (!this.isPointerDown) {
         this.cursorPs = null;
         this.activeSnap = null;
+        if (this.canvas.dataset.textHover) {
+          this.canvas.dataset.textHover = '';
+          this.callbacks.onTextHover?.(null);
+        }
         this.callbacks.onCursorMove?.(null, null);
         this.renderRulers();
         this.render();
@@ -335,8 +357,28 @@ export class PlateCanvasEngine {
     const tool = this.state.tool;
     this.shiftHeld = e.shiftKey;
 
-    // Text tool: click places an inline WYSIWYG text composer anchored to baseline (with snap)
+    // Text tool: drag existing text to reposition, double-click to edit, or click empty plate to place new text
     if (tool === 'text') {
+      const hitText = findTextItemAt(this.state.items, rawPt, 6 / this.scale);
+      if (hitText) {
+        this.canvas.setPointerCapture(e.pointerId);
+        this.isPointerDown = true;
+        this.activePointerId = e.pointerId;
+        this.canvas.dataset.textHover = 'grabbing';
+        this.draggingText = {
+          item: hitText,
+          offsetX: hitText.x - rawPt.x,
+          offsetY: hitText.y - rawPt.y,
+          startX: hitText.x,
+          startY: hitText.y,
+          moved: false,
+          undoPushed: false,
+        };
+        this.callbacks.onSelectItem?.(hitText.id);
+        this.render();
+        return;
+      }
+
       const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
       this.cursorPs = pt;
       this.activeSnap = snap;
@@ -345,6 +387,85 @@ export class PlateCanvasEngine {
       this.callbacks.onTextPlace?.(pt, canvasPt, this.scale);
       this.render();
       return;
+    }
+
+    // Circular Arc tool: 3 points (Start -> End -> Curve bulge), supports both 3-click and drag-then-bend
+    if (tool === 'arc') {
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: this.arcDraft?.step === 1 ? this.arcDraft.p1 : null,
+        mode: this.arcDraft?.step === 1 ? 'angle45' : 'free',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+
+      if (!this.arcDraft) {
+        this.canvas.setPointerCapture(e.pointerId);
+        this.isPointerDown = true;
+        this.activePointerId = e.pointerId;
+        this.arcDraft = { step: 1, p1: { x: pt.x, y: pt.y }, dragged: false };
+        this.callbacks.onArcStateChange?.(this.arcDraft);
+        this.render();
+        return;
+      }
+
+      if (this.arcDraft.step === 1) {
+        if (dist(this.arcDraft.p1, pt) < 2) return;
+        this.arcDraft = { step: 2, p1: this.arcDraft.p1, p2: { x: pt.x, y: pt.y } };
+        this.callbacks.onArcStateChange?.(this.arcDraft);
+        this.render();
+        return;
+      }
+
+      if (this.arcDraft.step === 2) {
+        const arcGeom = computeArcFromThreePoints(this.arcDraft.p1, this.arcDraft.p2, pt);
+        const p1 = this.arcDraft.p1;
+        const p2 = this.arcDraft.p2;
+        this.arcDraft = null;
+        this.clearSnap();
+        this.callbacks.onArcStateChange?.(null);
+
+        if (arcGeom) {
+          const id = `a-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          const fillOn = Boolean(this.state.fillEnabled);
+          this.callbacks.onCommitItem?.({
+            id,
+            type: 'arc',
+            cx: arcGeom.cx,
+            cy: arcGeom.cy,
+            r: arcGeom.r,
+            startAngle: arcGeom.startAngle,
+            endAngle: arcGeom.endAngle,
+            ccw: arcGeom.ccw,
+            color: this.state.strokeColor,
+            fillColor: this.state.strokeColor,
+            lineWidth: this.state.lineWidth,
+            strokeEnabled: !fillOn,
+            fillEnabled: fillOn,
+          });
+        } else if (dist(p1, p2) >= 2) {
+          // Collinear fallback -> straight line between p1 and p2
+          const id = `l-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+          this.callbacks.onCommitItem?.({
+            id,
+            type: 'line',
+            x1: p1.x,
+            y1: p1.y,
+            x2: p2.x,
+            y2: p2.y,
+            color: this.state.strokeColor,
+            lineWidth: this.state.lineWidth,
+            strokeEnabled: true,
+            fillEnabled: false,
+          });
+        } else {
+          this.callbacks.onDraftChange?.(null);
+          this.render();
+        }
+        return;
+      }
     }
 
     // Polyline mode works by clicking sequential vertices (with live magnetic snap)
@@ -387,16 +508,17 @@ export class PlateCanvasEngine {
 
       if (!this.polylineDraft) {
         const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        const fillOn = Boolean(this.state.fillEnabled);
         this.polylineDraft = {
           id,
           type: 'polyline',
           points: [{ x: pt.x, y: pt.y }],
           closed: false,
           color: this.state.strokeColor,
-          fillColor: this.state.fillColor,
+          fillColor: this.state.strokeColor,
           lineWidth: this.state.lineWidth,
-          strokeEnabled: this.state.strokeEnabled,
-          fillEnabled: this.state.fillEnabled,
+          strokeEnabled: !fillOn,
+          fillEnabled: fillOn,
         };
       } else {
         // Avoid accidental zero-distance duplicate vertex
@@ -404,11 +526,12 @@ export class PlateCanvasEngine {
         if (!last || dist(last, pt) >= 1) {
           this.polylineDraft.points.push({ x: pt.x, y: pt.y });
         }
-        // Keep current color/width/fill updated while editing chain
+        const fillOn = Boolean(this.state.fillEnabled);
         this.polylineDraft.color = this.state.strokeColor;
-        this.polylineDraft.fillColor = this.state.fillColor;
+        this.polylineDraft.fillColor = this.state.strokeColor;
         this.polylineDraft.lineWidth = this.state.lineWidth;
-        this.polylineDraft.fillEnabled = this.state.fillEnabled;
+        this.polylineDraft.strokeEnabled = !fillOn;
+        this.polylineDraft.fillEnabled = fillOn;
       }
 
       this.callbacks.onPolylineStateChange?.(this.polylineDraft);
@@ -460,6 +583,7 @@ export class PlateCanvasEngine {
         fillEnabled: false,
       };
     } else if (tool === 'rect') {
+      const fillOn = Boolean(this.state.fillEnabled);
       this.draftItem = {
         id,
         type: 'rect',
@@ -468,12 +592,13 @@ export class PlateCanvasEngine {
         w: 0,
         h: 0,
         color: this.state.strokeColor,
-        fillColor: this.state.fillColor,
+        fillColor: this.state.strokeColor,
         lineWidth: this.state.lineWidth,
-        strokeEnabled: this.state.strokeEnabled,
-        fillEnabled: this.state.fillEnabled,
+        strokeEnabled: !fillOn,
+        fillEnabled: fillOn,
       };
     } else if (tool === 'ellipse') {
+      const fillOn = Boolean(this.state.fillEnabled);
       this.draftItem = {
         id,
         type: 'ellipse',
@@ -482,10 +607,10 @@ export class PlateCanvasEngine {
         rx: 0,
         ry: 0,
         color: this.state.strokeColor,
-        fillColor: this.state.fillColor,
+        fillColor: this.state.strokeColor,
         lineWidth: this.state.lineWidth,
-        strokeEnabled: this.state.strokeEnabled,
-        fillEnabled: this.state.fillEnabled,
+        strokeEnabled: !fillOn,
+        fillEnabled: fillOn,
       };
     }
 
@@ -498,11 +623,66 @@ export class PlateCanvasEngine {
     const rawPt = this.getEventPsPoint(e);
     this.shiftHeld = e.shiftKey;
 
+    // Active drag to reposition an existing placed text item
+    if (this.draggingText && this.isPointerDown && e.pointerId === this.activePointerId) {
+      const drag = this.draggingText;
+      const desiredPt = {
+        x: Math.max(0, Math.min(this.state.widthPt, rawPt.x + drag.offsetX)),
+        y: Math.max(0, Math.min(this.state.heightPt, rawPt.y + drag.offsetY)),
+      };
+      const { pt, snap } = this._resolvePoint(desiredPt, {
+        altKey: e.altKey,
+        excludeId: drag.item.id,
+      });
+      const clampedPt = {
+        x: Math.max(0, Math.min(this.state.widthPt, pt.x)),
+        y: Math.max(0, Math.min(this.state.heightPt, pt.y)),
+      };
+
+      if (!drag.moved && dist(clampedPt, { x: drag.startX, y: drag.startY }) >= 2 / this.scale) {
+        drag.moved = true;
+      }
+
+      if (drag.moved) {
+        if (!drag.undoPushed) {
+          this.callbacks.onTextMoveStart?.();
+          drag.undoPushed = true;
+        }
+        drag.item.x = clampedPt.x;
+        drag.item.y = clampedPt.y;
+        this.callbacks.onTextMoveLive?.();
+      }
+
+      this.cursorPs = clampedPt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(clampedPt, snap);
+      this.render();
+      return;
+    }
+
     if (!this.isPointerDown || e.pointerId !== this.activePointerId) {
+      // Hovering existing text while using Text tool: show grab cursor & highlight
+      if (this.state.tool === 'text') {
+        const hitText = findTextItemAt(this.state.items, rawPt, 6 / this.scale);
+        this.canvas.dataset.textHover = hitText ? 'move' : '';
+        this.callbacks.onTextHover?.(hitText ? hitText.id : null);
+        if (hitText) {
+          this.cursorPs = rawPt;
+          this.activeSnap = null;
+          this.callbacks.onCursorMove?.(rawPt, null);
+          this.render();
+          return;
+        }
+      } else if (this.canvas.dataset.textHover) {
+        this.canvas.dataset.textHover = '';
+      }
+
       const anchor =
         this.state.tool === 'polyline' && this.polylineDraft && this.polylineDraft.points.length > 0
           ? this.polylineDraft.points[this.polylineDraft.points.length - 1]
-          : null;
+          : this.state.tool === 'arc' && this.arcDraft?.step === 1
+            ? this.arcDraft.p1
+            : null;
       const { pt, snap } = this._resolvePoint(rawPt, {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
@@ -512,6 +692,49 @@ export class PlateCanvasEngine {
       this.cursorPs = pt;
       this.activeSnap = snap;
       this.callbacks.onCursorMove?.(pt, snap);
+
+      if (this.state.tool === 'arc' && this.arcDraft?.step === 2) {
+        const arcGeom = computeArcFromThreePoints(this.arcDraft.p1, this.arcDraft.p2, pt);
+        if (arcGeom) {
+          const fillOn = Boolean(this.state.fillEnabled);
+          this.callbacks.onDraftChange?.({
+            id: 'draft-arc',
+            type: 'arc',
+            cx: arcGeom.cx,
+            cy: arcGeom.cy,
+            r: arcGeom.r,
+            startAngle: arcGeom.startAngle,
+            endAngle: arcGeom.endAngle,
+            ccw: arcGeom.ccw,
+            color: this.state.strokeColor,
+            fillColor: this.state.strokeColor,
+            lineWidth: this.state.lineWidth,
+            strokeEnabled: !fillOn,
+            fillEnabled: fillOn,
+          });
+        } else {
+          this.callbacks.onDraftChange?.(null);
+        }
+      }
+
+      this.render();
+      return;
+    }
+
+    // Arc step 1 drag-from-start-to-end gesture
+    if (this.state.tool === 'arc' && this.arcDraft?.step === 1) {
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: this.arcDraft.p1,
+        mode: 'angle45',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+      if (dist(this.arcDraft.p1, pt) >= 6 / this.scale) {
+        this.arcDraft.dragged = true;
+      }
       this.render();
       return;
     }
@@ -591,6 +814,51 @@ export class PlateCanvasEngine {
     }
     this.isPointerDown = false;
     this.activePointerId = null;
+
+    if (this.draggingText) {
+      const drag = this.draggingText;
+      this.draggingText = null;
+      this.canvas.dataset.textHover = 'move';
+      this.clearSnap();
+      if (drag.moved) {
+        this.lastTextClickTime = 0;
+        this.lastTextClickId = null;
+        this.callbacks.onTextMoveEnd?.();
+      } else {
+        const now = performance.now();
+        const isDbl =
+          this.lastTextClickId === drag.item.id &&
+          now - this.lastTextClickTime < 380;
+        if (isDbl) {
+          this.lastTextClickTime = 0;
+          this.lastTextClickId = null;
+          this.callbacks.onTextEdit?.(drag.item);
+        } else {
+          this.lastTextClickTime = now;
+          this.lastTextClickId = drag.item.id;
+        }
+      }
+      this.render();
+      return;
+    }
+
+    // Arc drag-then-bend: releasing after dragging from p1 fixes p2 and enters bulge step
+    if (this.state.tool === 'arc' && this.arcDraft?.step === 1) {
+      if (
+        this.arcDraft.dragged &&
+        this.cursorPs &&
+        dist(this.arcDraft.p1, this.cursorPs) >= 6 / this.scale
+      ) {
+        this.arcDraft = {
+          step: 2,
+          p1: this.arcDraft.p1,
+          p2: { x: this.cursorPs.x, y: this.cursorPs.y },
+        };
+        this.callbacks.onArcStateChange?.(this.arcDraft);
+      }
+      this.render();
+      return;
+    }
 
     if (this.state.tool === 'eraser') {
       if (this.eraserDirty) {
@@ -694,6 +962,7 @@ export class PlateCanvasEngine {
     const activeHighlightId = this.state.hoveredId || this.state.selectedId;
 
     this.state.items.forEach((item, index) => {
+      if (this.state.editingItemId && item.id === this.state.editingItemId) return;
       const isHighlighted = item.id === activeHighlightId;
       this._drawItem(ctx, item, false, isHighlighted, index);
     });
@@ -709,6 +978,10 @@ export class PlateCanvasEngine {
 
     if (this.polylineDraft) {
       this._drawActivePolyline(ctx);
+    }
+
+    if (this.arcDraft) {
+      this._drawActiveArc(ctx);
     }
 
     // Approachable snap anchors + magnetic lock reticle
@@ -798,9 +1071,129 @@ export class PlateCanvasEngine {
     ctx.restore();
   }
 
+  _drawActiveArc(ctx) {
+    const draft = this.arcDraft;
+    if (!draft) return;
+
+    ctx.save();
+    ctx.lineCap = LINECAP_MAP[this.state.lineCap] || 'round';
+    ctx.lineJoin = LINEJOIN_MAP[this.state.lineJoin] || 'round';
+    const lwPx = Math.max(0.75, (this.state.lineWidth || 2) * this.scale);
+    const p1c = this.psToCanvas(draft.p1);
+
+    if (draft.step === 1) {
+      if (this.cursorPs) {
+        const cur = this.psToCanvas(this.cursorPs);
+        ctx.save();
+        ctx.strokeStyle = this.activeSnap ? '#a34d20' : '#335c81';
+        ctx.lineWidth = Math.max(1.25, lwPx * 0.75);
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p1c.x, p1c.y);
+        ctx.lineTo(cur.x, cur.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+      ctx.beginPath();
+      ctx.arc(p1c.x, p1c.y, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#a34d20';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    if (draft.step === 2) {
+      const p2c = this.psToCanvas(draft.p2);
+      const arcGeom = this.cursorPs
+        ? computeArcFromThreePoints(draft.p1, draft.p2, this.cursorPs)
+        : null;
+
+      if (arcGeom) {
+        const cc = this.psToCanvas({ x: arcGeom.cx, y: arcGeom.cy });
+        const rPx = arcGeom.r * this.scale;
+
+        // Subtle draftsman compass radii & center mark
+        if (rPx < 4000) {
+          ctx.save();
+          ctx.strokeStyle = 'rgba(51, 92, 129, 0.32)';
+          ctx.lineWidth = 1;
+          ctx.setLineDash([3, 4]);
+          ctx.beginPath();
+          ctx.moveTo(cc.x, cc.y);
+          ctx.lineTo(p1c.x, p1c.y);
+          ctx.moveTo(cc.x, cc.y);
+          ctx.lineTo(p2c.x, p2c.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.strokeStyle = '#335c81';
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.moveTo(cc.x - 4, cc.y);
+          ctx.lineTo(cc.x + 4, cc.y);
+          ctx.moveTo(cc.x, cc.y - 4);
+          ctx.lineTo(cc.x, cc.y + 4);
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // Live arc preview matching final stroke / fill
+        const startRad = (-arcGeom.startAngle * Math.PI) / 180;
+        const endRad = (-arcGeom.endAngle * Math.PI) / 180;
+        ctx.beginPath();
+        ctx.arc(cc.x, cc.y, rPx, startRad, endRad, Boolean(arcGeom.ccw));
+        if (this.state.fillEnabled) {
+          ctx.fillStyle = this.state.strokeColor;
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = this.state.strokeColor;
+          ctx.lineWidth = lwPx;
+          ctx.stroke();
+        }
+
+        // Bulge point indicator
+        const curC = this.psToCanvas(this.cursorPs);
+        ctx.beginPath();
+        ctx.arc(curC.x, curC.y, 3.2, 0, Math.PI * 2);
+        ctx.fillStyle = '#335c81';
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Collinear chord fallback indicator
+        ctx.save();
+        ctx.strokeStyle = '#335c81';
+        ctx.lineWidth = Math.max(1.25, lwPx * 0.75);
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(p1c.x, p1c.y);
+        ctx.lineTo(p2c.x, p2c.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Endpoint pins
+      for (const c of [p1c, p2c]) {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 3.8, 0, Math.PI * 2);
+        ctx.fillStyle = '#ffffff';
+        ctx.strokeStyle = '#a34d20';
+        ctx.lineWidth = 1.6;
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+  }
+
   _drawSnapGuides(ctx) {
     if (!this.cursorPs) return;
-    const targets = this._getSnapTargets();
+    const excludeId = this.draggingText ? this.draggingText.item.id : null;
+    const targets = this._getSnapTargets(excludeId);
     if (targets.length === 0) return;
 
     const approachPt = APPROACH_RADIUS_PX / this.scale;
@@ -1051,6 +1444,25 @@ export class PlateCanvasEngine {
       return { isDot: false, vertices: [{ x: item.cx, y: item.cy }] };
     }
 
+    if (item.type === 'arc') {
+      const c = this.psToCanvas({ x: item.cx, y: item.cy });
+      const rPx = Math.max(0.5, item.r * this.scale);
+      const startRad = (-item.startAngle * Math.PI) / 180;
+      const endRad = (-item.endAngle * Math.PI) / 180;
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, rPx, startRad, endRad, Boolean(item.ccw));
+      const sRad = (item.startAngle * Math.PI) / 180;
+      const eRad = (item.endAngle * Math.PI) / 180;
+      return {
+        isDot: false,
+        vertices: [
+          { x: item.cx + Math.cos(sRad) * item.r, y: item.cy + Math.sin(sRad) * item.r },
+          { x: item.cx + Math.cos(eRad) * item.r, y: item.cy + Math.sin(eRad) * item.r },
+          { x: item.cx, y: item.cy },
+        ],
+      };
+    }
+
     return { isDot: false, vertices: [] };
   }
 
@@ -1071,7 +1483,10 @@ export class PlateCanvasEngine {
     const strokeEnabled = item.strokeEnabled !== false;
     const fillEnabled =
       Boolean(item.fillEnabled) &&
-      (item.type === 'rect' || item.type === 'ellipse' || (item.type === 'polyline' && item.closed));
+      (item.type === 'rect' ||
+        item.type === 'ellipse' ||
+        item.type === 'arc' ||
+        (item.type === 'polyline' && item.closed));
     const lwPx = Math.max(0.75, (item.lineWidth || 2) * this.scale);
 
     if (isHighlighted && !isDraft) {

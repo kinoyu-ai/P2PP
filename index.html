@@ -135,6 +135,16 @@
           <span>連続線</span>
         </button>
 
+        <button type="button" class="tool-btn" data-tool="arc" aria-pressed="false" title="円弧 — 始点・終点・膨らみの3点でPostScript arcを描画 (A)">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M5 17.5A9 9 0 0 1 19 17.5" />
+            <circle cx="5" cy="17.5" r="1.6" fill="currentColor" />
+            <circle cx="19" cy="17.5" r="1.6" fill="currentColor" />
+            <circle cx="12" cy="8.5" r="1.5" fill="currentColor" />
+          </svg>
+          <span>円弧</span>
+        </button>
+
         <button type="button" class="tool-btn" data-tool="rect" aria-pressed="false" title="矩形 (R / Shiftで正方形)">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="6" width="15" height="12" rx="1" />
@@ -149,7 +159,7 @@
           <span>楕円</span>
         </button>
 
-        <button type="button" class="tool-btn" data-tool="text" aria-pressed="false" title="テキスト / 文字 (T)">
+        <button type="button" class="tool-btn" data-tool="text" aria-pressed="false" title="テキスト / 文字 — クリックで配置、ドラッグで位置変更、ダブルクリックで編集 (T)">
           <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M5 6.5H19" />
             <path d="M12 6.5V19" />
@@ -182,25 +192,21 @@
           <button type="button" class="swatch" data-swatch="#663860" style="--sw:#663860" aria-label="葡萄紫" aria-pressed="false" title="葡萄紫 (#663860)"></button>
         </div>
 
-        <label class="custom-color-tile" title="任意の線色を選択">
-          <input id="customStrokeColor" type="color" value="#1b2a3d" aria-label="任意の線色" />
-          <span>線色</span>
+        <label class="custom-color-tile" title="任意の色を選択（線・塗り共通）">
+          <input id="customStrokeColor" type="color" value="#1b2a3d" aria-label="任意の色" />
+          <span>色</span>
         </label>
       </div>
 
       <div class="rail-divider" aria-hidden="true"></div>
 
       <div id="fillControls" class="fill-section" aria-label="図形の塗り設定">
-        <button id="fillToggleBtn" type="button" class="fill-toggle" aria-pressed="false" title="矩形・楕円・閉じた多角形の塗りつぶしを切替">
+        <button id="fillToggleBtn" type="button" class="fill-toggle" aria-pressed="false" title="選択中のインク色で図形を塗りつぶす（矩形・楕円・円弧・多角形）">
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
             <rect x="3.5" y="3.5" width="13" height="13" rx="1.5" fill="currentColor" fill-opacity="0.28" />
           </svg>
           <span>塗り</span>
         </button>
-        <label class="custom-color-tile custom-color-fill" title="図形の塗り色を選択">
-          <input id="customFillColor" type="color" value="#e7eef4" aria-label="図形の塗り色" />
-          <span>塗色</span>
-        </label>
       </div>
     </aside>
 
@@ -298,7 +304,7 @@
                 </button>
                 <p class="empty-title">ここに描くと、PostScript コードが即座に生成されます</p>
                 <p class="empty-desc">
-                  ペン・直線・連続線・矩形・楕円・消しゴムに対応。点スナップで既存の端点同士を正確に繋げます。<span class="empty-hint-desktop">Shiftキーで正円・正方形・45°直線を描けます。</span>
+                  ペン・直線・連続線・円弧・矩形・楕円・文字・消しゴムに対応。点スナップで既存の端点同士を正確に繋げます。<span class="empty-hint-desktop">文字はドラッグで移動、Shiftキーで正円・正方形・45°直線を描けます。</span>
                 </p>
                 <div class="empty-actions">
                   <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>
@@ -309,13 +315,18 @@
           </div>
         </div>
 
-        <!-- Contextual Floating Polyline Bar (only shown mid-polyline) -->
+        <!-- Contextual Floating Polyline / Arc Bar (only shown mid-placement) -->
         <div id="polylineBar" class="polyline-bar is-hidden" role="toolbar" aria-label="連続線の操作">
           <span id="polylineCount" class="polyline-count">頂点 1</span>
           <button id="polyCommitBtn" type="button" class="poly-btn poly-btn-primary" disabled title="連続線を確定 (Enter / ダブルクリック)">確定</button>
           <button id="polyCloseBtn" type="button" class="poly-btn" disabled title="始点に繋いで閉じる (closepath)">閉じる</button>
           <button id="polyUndoBtn" type="button" class="poly-btn" title="直前の頂点を戻す (Backspace)">1点戻す</button>
           <button id="polyCancelBtn" type="button" class="poly-btn poly-btn-quiet" title="連続線をキャンセル (Esc)">取消</button>
+        </div>
+
+        <div id="arcBar" class="polyline-bar is-hidden" role="toolbar" aria-label="円弧の操作">
+          <span id="arcStepHint" class="polyline-count">円弧: 終点をクリック</span>
+          <button id="arcCancelBtn" type="button" class="poly-btn poly-btn-quiet" title="円弧をキャンセル (Esc)">取消</button>
         </div>
       </div>
     </main>

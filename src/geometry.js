@@ -15,6 +15,93 @@ export function dist(a, b) {
   return Math.hypot(a.x - b.x, a.y - b.y);
 }
 
+export function normDeg(deg) {
+  const m = deg % 360;
+  return m < 0 ? m + 360 : m;
+}
+
+/**
+ * Check whether angleDeg lies on the arc sweep from startDeg to endDeg.
+ * ccw=true matches PostScript `arc` (counter-clockwise in Y-up space);
+ * ccw=false matches PostScript `arcn` (clockwise in Y-up space).
+ */
+export function isAngleOnArc(angleDeg, startDeg, endDeg, ccw, tolDeg = 0) {
+  const a = normDeg(angleDeg);
+  const s = normDeg(startDeg);
+  const e = normDeg(endDeg);
+  const span = ccw ? normDeg(e - s) : normDeg(s - e);
+  const offset = ccw ? normDeg(a - s) : normDeg(s - a);
+  if (offset <= span + tolDeg) return true;
+  if (360 - offset <= tolDeg) return true;
+  return false;
+}
+
+/**
+ * Compute exact circular arc passing from p1 through p3 to p2 in PostScript Y-up space.
+ * Returns null if points are collinear or degenerate.
+ */
+export function computeArcFromThreePoints(p1, p2, p3) {
+  const x1 = p1.x;
+  const y1 = p1.y;
+  const x2 = p2.x;
+  const y2 = p2.y;
+  const x3 = p3.x;
+  const y3 = p3.y;
+
+  const d = 2 * (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2));
+  if (Math.abs(d) < 1e-4) return null;
+
+  const aSq = x1 * x1 + y1 * y1;
+  const bSq = x2 * x2 + y2 * y2;
+  const cSq = x3 * x3 + y3 * y3;
+
+  const cx = (aSq * (y2 - y3) + bSq * (y3 - y1) + cSq * (y1 - y2)) / d;
+  const cy = (aSq * (x3 - x2) + bSq * (x1 - x3) + cSq * (x2 - x1)) / d;
+  const r = Math.hypot(x1 - cx, y1 - cy);
+  if (!Number.isFinite(r) || r < 1 || r > 50000) return null;
+
+  const startAngle = normDeg((Math.atan2(y1 - cy, x1 - cx) * 180) / Math.PI);
+  const endAngle = normDeg((Math.atan2(y2 - cy, x2 - cx) * 180) / Math.PI);
+  const midAngle = normDeg((Math.atan2(y3 - cy, x3 - cx) * 180) / Math.PI);
+
+  const ccwSpanAB = normDeg(endAngle - startAngle);
+  const ccwSpanAC = normDeg(midAngle - startAngle);
+  const ccw = ccwSpanAC <= ccwSpanAB;
+
+  return {
+    cx,
+    cy,
+    r,
+    startAngle,
+    endAngle,
+    ccw,
+    p1: { x: x1, y: y1 },
+    p2: { x: x2, y: y2 },
+    p3: { x: x3, y: y3 },
+  };
+}
+
+/**
+ * Find the topmost text item whose bounding box contains pt (with small padding).
+ */
+export function findTextItemAt(items, pt, padPt = 5) {
+  for (let i = items.length - 1; i >= 0; i--) {
+    const item = items[i];
+    if (item.type !== 'text') continue;
+    const b = getItemBounds(item);
+    if (!b) continue;
+    if (
+      pt.x >= b.minX - padPt &&
+      pt.x <= b.maxX + padPt &&
+      pt.y >= b.minY - padPt &&
+      pt.y <= b.maxY + padPt
+    ) {
+      return item;
+    }
+  }
+  return null;
+}
+
 /**
  * Perpendicular distance from point p to line segment a-b.
  */
@@ -206,10 +293,11 @@ export function constrainSquare(start, end) {
  * Collect connectable snap targets from committed items (and optional active polyline start).
  * Lower priority number wins ties (1 = endpoint/corner/vertex, 2 = midpoint/quadrant/center).
  */
-export function collectSnapTargets(items, sampleStepPt = 2) {
+export function collectSnapTargets(items, sampleStepPt = 2, excludeId = null) {
   const targets = [];
 
   for (const item of items) {
+    if (excludeId && item.id === excludeId) continue;
     if (item.type === 'line') {
       targets.push({ x: item.x1, y: item.y1, kind: 'endpoint', label: '端点', priority: 1 });
       targets.push({ x: item.x2, y: item.y2, kind: 'endpoint', label: '端点', priority: 1 });
@@ -262,6 +350,16 @@ export function collectSnapTargets(items, sampleStepPt = 2) {
       targets.push({ x: item.cx + rx, y: item.cy, kind: 'quadrant', label: '四分点', priority: 1 });
       targets.push({ x: item.cx, y: item.cy - ry, kind: 'quadrant', label: '四分点', priority: 1 });
       targets.push({ x: item.cx - rx, y: item.cy, kind: 'quadrant', label: '四分点', priority: 1 });
+      targets.push({ x: item.cx, y: item.cy, kind: 'center', label: '中心', priority: 2 });
+    } else if (item.type === 'arc') {
+      const sRad = (item.startAngle * Math.PI) / 180;
+      const eRad = (item.endAngle * Math.PI) / 180;
+      const sx = item.cx + Math.cos(sRad) * item.r;
+      const sy = item.cy + Math.sin(sRad) * item.r;
+      const ex = item.cx + Math.cos(eRad) * item.r;
+      const ey = item.cy + Math.sin(eRad) * item.r;
+      targets.push({ x: sx, y: sy, kind: 'endpoint', label: '端点', priority: 1 });
+      targets.push({ x: ex, y: ey, kind: 'endpoint', label: '端点', priority: 1 });
       targets.push({ x: item.cx, y: item.cy, kind: 'center', label: '中心', priority: 2 });
     } else if (item.type === 'text') {
       targets.push({ x: item.x, y: item.y, kind: 'endpoint', label: '文字基準点', priority: 1 });
@@ -382,6 +480,37 @@ export function getItemBounds(item, sampleStepPt = 2, curveMode = 'curveto') {
     };
   }
 
+  if (item.type === 'arc') {
+    const sRad = (item.startAngle * Math.PI) / 180;
+    const eRad = (item.endAngle * Math.PI) / 180;
+    const pts = [
+      { x: item.cx + Math.cos(sRad) * item.r, y: item.cy + Math.sin(sRad) * item.r },
+      { x: item.cx + Math.cos(eRad) * item.r, y: item.cy + Math.sin(eRad) * item.r },
+    ];
+    for (const card of [0, 90, 180, 270]) {
+      if (isAngleOnArc(card, item.startAngle, item.endAngle, item.ccw)) {
+        const rad = (card * Math.PI) / 180;
+        pts.push({ x: item.cx + Math.cos(rad) * item.r, y: item.cy + Math.sin(rad) * item.r });
+      }
+    }
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
+    }
+    return {
+      minX: minX - pad,
+      minY: minY - pad,
+      maxX: maxX + pad,
+      maxY: maxY + pad,
+    };
+  }
+
   if (item.type === 'text') {
     const lines = String(item.text || '').split('\n');
     const fs = item.fontSize || 24;
@@ -489,6 +618,35 @@ export function hitTestShape(item, pt, eraserRadius) {
     if (r === 0) return Math.min(rx, ry) <= tol;
     const approxBoundaryDist = Math.abs(r - 1) * Math.min(rx, ry);
     return approxBoundaryDist <= tol;
+  }
+
+  if (item.type === 'arc') {
+    const d = Math.hypot(pt.x - item.cx, pt.y - item.cy);
+    if (item.fillEnabled && d <= item.r + tol) {
+      const sRad = (item.startAngle * Math.PI) / 180;
+      const eRad = (item.endAngle * Math.PI) / 180;
+      const span = item.ccw
+        ? normDeg(item.endAngle - item.startAngle)
+        : normDeg(item.startAngle - item.endAngle);
+      const midDeg = item.ccw
+        ? normDeg(item.startAngle + span / 2)
+        : normDeg(item.startAngle - span / 2);
+      const mRad = (midDeg * Math.PI) / 180;
+      const sx = item.cx + Math.cos(sRad) * item.r;
+      const sy = item.cy + Math.sin(sRad) * item.r;
+      const ex = item.cx + Math.cos(eRad) * item.r;
+      const ey = item.cy + Math.sin(eRad) * item.r;
+      const mx = item.cx + Math.cos(mRad) * item.r;
+      const my = item.cy + Math.sin(mRad) * item.r;
+      const crossMid = (ex - sx) * (my - sy) - (ey - sy) * (mx - sx);
+      const crossPt = (ex - sx) * (pt.y - sy) - (ey - sy) * (pt.x - sx);
+      if (crossMid * crossPt >= 0) return true;
+      if (pointToSegmentDistance(pt, { x: sx, y: sy }, { x: ex, y: ey }) <= tol) return true;
+    }
+    if (Math.abs(d - item.r) > tol) return false;
+    const ang = normDeg((Math.atan2(pt.y - item.cy, pt.x - item.cx) * 180) / Math.PI);
+    const tolDeg = (tol / Math.max(1, item.r)) * (180 / Math.PI);
+    return isAngleOnArc(ang, item.startAngle, item.endAngle, item.ccw, tolDeg);
   }
 
   if (item.type === 'text') {

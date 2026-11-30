@@ -55,6 +55,7 @@ const TOOL_LABELS_JA = {
   freehand: '曲線',
   line: '直線',
   polyline: '連続線',
+  arc: '円弧',
   rect: '矩形',
   ellipse: '楕円',
   text: '文字',
@@ -64,6 +65,7 @@ const TOOL_LABELS_PS = {
   freehand: 'Freehand',
   line: 'Line',
   polyline: 'Polyline',
+  arc: 'Arc',
   rect: 'Rectangle',
   ellipse: 'Ellipse',
   text: 'Text',
@@ -183,7 +185,10 @@ export function compilePostScript(items, options) {
     const strokeEnabled = item.strokeEnabled !== false;
     const fillEnabled =
       Boolean(item.fillEnabled) &&
-      (item.type === 'rect' || item.type === 'ellipse' || (item.type === 'polyline' && item.closed));
+      (item.type === 'rect' ||
+        item.type === 'ellipse' ||
+        item.type === 'arc' ||
+        (item.type === 'polyline' && item.closed));
     const [sr, sg, sb] = hexToRgbNormalized(item.color);
     const [fr, fg, fb] = hexToRgbNormalized(item.fillColor || item.color);
     const rawLw = item.lineWidth || 2;
@@ -332,6 +337,29 @@ export function compilePostScript(items, options) {
         operatorCount += 7;
       }
 
+      if (fillEnabled && strokeEnabled) {
+        lines.push(`gsave ${fr} ${fg} ${fb} setrgbcolor fill grestore`);
+        lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);
+        operatorCount += 7;
+      } else if (fillEnabled) {
+        lines.push(`${fr} ${fg} ${fb} setrgbcolor fill`);
+        operatorCount += 2;
+      } else {
+        lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);
+        operatorCount += 3;
+      }
+    } else if (item.type === 'arc') {
+      const op = item.ccw ? 'arc' : 'arcn';
+      const rVal = precision === 0 ? Math.max(1, Math.round(item.r)) : item.r;
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName} (${op})`);
+      }
+      lines.push('newpath');
+      lines.push(
+        `${fmt(item.cx, precision)} ${fmt(item.cy, precision)} ${fmt(rVal, precision)} ` +
+          `${fmt(item.startAngle, precision)} ${fmt(item.endAngle, precision)} ${op}`
+      );
+      operatorCount += 2;
       if (fillEnabled && strokeEnabled) {
         lines.push(`gsave ${fr} ${fg} ${fb} setrgbcolor fill grestore`);
         lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);

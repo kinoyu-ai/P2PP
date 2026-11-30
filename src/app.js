@@ -29,6 +29,7 @@ const PS_KEYWORDS = new Set([
   'rlineto',
   'curveto',
   'arc',
+  'arcn',
   'closepath',
   'stroke',
   'fill',
@@ -115,9 +116,8 @@ class P2PSApp {
       presetKey: 'plate43',
       widthPt: 640,
       heightPt: 480,
-      tool: 'pen', // 'pen' | 'line' | 'polyline' | 'rect' | 'ellipse' | 'text' | 'eraser'
+      tool: 'pen', // 'pen' | 'line' | 'polyline' | 'arc' | 'rect' | 'ellipse' | 'text' | 'eraser'
       strokeColor: '#1b2a3d',
-      fillColor: '#e7eef4',
       strokeEnabled: true,
       fillEnabled: false,
       lineWidth: 2.5,
@@ -138,6 +138,7 @@ class P2PSApp {
       items: [],
       selectedId: null,
       hoveredId: null,
+      editingItemId: null,
       lastCompile: null,
       hintDismissed: false,
       mobileTab: 'canvas',  // 'canvas' | 'code'
@@ -147,6 +148,7 @@ class P2PSApp {
     this.redoStack = [];
     this.draftItem = null;
     this.activeTextAnchor = null; // { psPt, canvasPt, scale }
+    this.editingTextId = null;
     this.clearConfirmTimer = null;
     this.clearConfirmArmed = false;
     this.toastTimer = null;
@@ -190,7 +192,6 @@ class P2PSApp {
       customStrokeColor: $('customStrokeColor'),
       fillControls: $('fillControls'),
       fillToggleBtn: $('fillToggleBtn'),
-      customFillColor: $('customFillColor'),
 
       // Parameter strip
       strokeWidthItem: $('strokeWidthItem'),
@@ -228,6 +229,11 @@ class P2PSApp {
       polyCloseBtn: $('polyCloseBtn'),
       polyUndoBtn: $('polyUndoBtn'),
       polyCancelBtn: $('polyCancelBtn'),
+
+      // Floating arc bar
+      arcBar: $('arcBar'),
+      arcStepHint: $('arcStepHint'),
+      arcCancelBtn: $('arcCancelBtn'),
 
       // Inspector
       formatBtns: Array.from(document.querySelectorAll('[data-format]')),
@@ -271,6 +277,33 @@ class P2PSApp {
         onCanvasInteract: () => this._dismissEmptyHint(),
         onCursorMove: (pt, snap) => this._updateCursorReadout(pt, snap),
         onPolylineStateChange: (poly) => this._syncPolylineBar(poly),
+        onArcStateChange: (arc) => this._syncArcBar(arc),
+        onSelectItem: (id) => {
+          if (this.activeTextAnchor) {
+            this._commitTextComposer();
+          }
+          this.state.selectedId = id;
+          this._syncHighlightClasses(true);
+        },
+        onTextHover: (id) => {
+          if (this.state.hoveredId !== id) {
+            this.state.hoveredId = id;
+            this._syncHighlightClasses(false);
+          }
+        },
+        onTextMoveStart: () => {
+          this._clearToast();
+          this._pushUndo();
+        },
+        onTextMoveLive: () => {
+          this._renderPostScript(false);
+          this._syncHighlightClasses(false);
+        },
+        onTextMoveEnd: () => {
+          this._saveDraft();
+          this._syncAll();
+        },
+        onTextEdit: (item) => this._openTextEditor(item),
         onTextPlace: (psPt, canvasPt, scale) => this._openTextComposer(psPt, canvasPt, scale),
         onDraftChange: (draft) => {
           this.draftItem = draft;
@@ -312,6 +345,9 @@ class P2PSApp {
     if (this.activeTextAnchor) {
       this._commitTextComposer();
     }
+    if (this.engine?.hasActiveArc()) {
+      this.engine.cancelArc();
+    }
     if (!this.engine || !this.engine.hasActivePolyline()) return;
     if (this.engine.getActivePolylineCount() >= 2) {
       this.engine.commitPolyline(false);
@@ -324,16 +360,54 @@ class P2PSApp {
     if (this.activeTextAnchor) {
       this._commitTextComposer();
     }
+    this.editingTextId = null;
+    this.state.editingItemId = null;
     this.activeTextAnchor = { psPt: { ...psPt }, canvasPt: { ...canvasPt }, scale };
     const box = this.el.textComposer;
     const input = this.el.textComposerInput;
     if (!box || !input) return;
 
     input.value = '';
+    if (this.el.textCommitBtn) this.el.textCommitBtn.textContent = '配置';
     box.classList.remove('is-hidden');
     this._styleTextComposer();
     this._positionTextComposer();
     requestAnimationFrame(() => input.focus());
+  }
+
+  _openTextEditor(item) {
+    if (!item || item.type !== 'text') return;
+    if (this.activeTextAnchor) {
+      this._commitTextComposer();
+    }
+    this.editingTextId = item.id;
+    this.state.editingItemId = item.id;
+    this.state.selectedId = item.id;
+    this.state.fontFamily = item.fontFamily || this.state.fontFamily;
+    this.state.fontSize = item.fontSize || this.state.fontSize;
+    this.state.textAlign = item.align || 'left';
+    this.state.strokeColor = item.color || this.state.strokeColor;
+    this._syncControls();
+
+    const psPt = { x: item.x, y: item.y };
+    const canvasPt = this.engine.psToCanvas(psPt);
+    this.activeTextAnchor = { psPt, canvasPt, scale: this.engine.scale };
+
+    const box = this.el.textComposer;
+    const input = this.el.textComposerInput;
+    if (!box || !input) return;
+
+    input.value = item.text || '';
+    if (this.el.textCommitBtn) this.el.textCommitBtn.textContent = '更新';
+    box.classList.remove('is-hidden');
+    this._styleTextComposer();
+    this._positionTextComposer();
+    this.engine.setState(this.state);
+    this._updateTextDraft();
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
   }
 
   _styleTextComposer() {
@@ -384,7 +458,7 @@ class P2PSApp {
     const val = this.el.textComposerInput.value;
     if (val.trim()) {
       this.draftItem = {
-        id: 'draft-text',
+        id: this.editingTextId || 'draft-text',
         type: 'text',
         x: this.activeTextAnchor.psPt.x,
         y: this.activeTextAnchor.psPt.y,
@@ -407,10 +481,44 @@ class P2PSApp {
     if (!this.activeTextAnchor || !this.el.textComposerInput) return;
     const val = this.el.textComposerInput.value;
     const anchor = this.activeTextAnchor;
+    const editId = this.editingTextId;
     this.activeTextAnchor = null;
+    this.editingTextId = null;
+    this.state.editingItemId = null;
     this.draftItem = null;
     this.el.textComposer.classList.add('is-hidden');
     this.el.textComposerInput.value = '';
+
+    if (editId) {
+      const existing = this.state.items.find((it) => it.id === editId);
+      if (existing) {
+        if (val.trim()) {
+          const changed =
+            existing.text !== val ||
+            existing.fontFamily !== this.state.fontFamily ||
+            existing.fontSize !== this.state.fontSize ||
+            existing.align !== this.state.textAlign ||
+            existing.color !== this.state.strokeColor;
+          if (changed) {
+            this._clearToast();
+            this._pushUndo();
+            existing.text = val;
+            existing.fontFamily = this.state.fontFamily;
+            existing.fontSize = this.state.fontSize;
+            existing.align = this.state.textAlign;
+            existing.color = this.state.strokeColor;
+            this.state.selectedId = existing.id;
+            this._saveDraft();
+          }
+          this._syncAll();
+        } else {
+          this.deleteItemById(editId);
+        }
+        return;
+      }
+      this._syncAll();
+      return;
+    }
 
     if (val.trim()) {
       const item = {
@@ -441,6 +549,8 @@ class P2PSApp {
   _cancelTextComposer() {
     if (!this.activeTextAnchor) return;
     this.activeTextAnchor = null;
+    this.editingTextId = null;
+    this.state.editingItemId = null;
     this.draftItem = null;
     this.el.textComposer?.classList.add('is-hidden');
     if (this.el.textComposerInput) this.el.textComposerInput.value = '';
@@ -458,6 +568,19 @@ class P2PSApp {
     this.el.polyCloseBtn.disabled = count < 3;
   }
 
+  _syncArcBar(arc) {
+    if (!this.el.arcBar) return;
+    const visible = Boolean(arc);
+    this.el.arcBar.classList.toggle('is-hidden', !visible);
+    if (!visible) return;
+    if (this.el.arcStepHint) {
+      this.el.arcStepHint.textContent =
+        arc.step === 1
+          ? '円弧: 終点をクリック（またはドラッグ）'
+          : '円弧: 膨らみ位置をクリックして確定';
+    }
+  }
+
   _pushUndo() {
     this.undoStack.push(cloneItems(this.state.items));
     if (this.undoStack.length > MAX_HISTORY) {
@@ -469,6 +592,10 @@ class P2PSApp {
   undo() {
     if (this.engine?.hasActivePolyline()) {
       this.engine.undoPolylineVertex();
+      return;
+    }
+    if (this.engine?.hasActiveArc()) {
+      this.engine.cancelArc();
       return;
     }
     if (this.undoStack.length === 0) return;
@@ -510,6 +637,7 @@ class P2PSApp {
   clearAll() {
     this._cancelTextComposer();
     this.engine?.cancelPolyline();
+    this.engine?.cancelArc();
     this.engine?.clearSnap();
     if (this.state.items.length === 0) return;
     this._pushUndo();
@@ -526,6 +654,7 @@ class P2PSApp {
   loadSample(sampleId) {
     this._cancelTextComposer();
     this.engine?.cancelPolyline();
+    this.engine?.cancelArc();
     this.engine?.clearSnap();
     const sample = SAMPLE_PLATES.find((s) => s.id === sampleId) || SAMPLE_PLATES[0];
     if (!sample) return;
@@ -716,13 +845,6 @@ class P2PSApp {
       this.engine.setState(this.state);
     });
 
-    this.el.customFillColor.addEventListener('input', (e) => {
-      this.state.fillColor = e.target.value;
-      this.state.fillEnabled = true;
-      this._syncControls();
-      this.engine.setState(this.state);
-    });
-
     // Stroke width slider
     this.el.widthSlider.addEventListener('input', (e) => {
       this.state.lineWidth = parseFloat(e.target.value);
@@ -845,6 +967,7 @@ class P2PSApp {
     this.el.polyCloseBtn?.addEventListener('click', () => this.engine.commitPolyline(true));
     this.el.polyUndoBtn?.addEventListener('click', () => this.engine.undoPolylineVertex());
     this.el.polyCancelBtn?.addEventListener('click', () => this.engine.cancelPolyline());
+    this.el.arcCancelBtn?.addEventListener('click', () => this.engine.cancelArc());
 
     // PostScript format (.ps / .eps)
     this.el.formatBtns.forEach((btn) => {
@@ -911,9 +1034,33 @@ class P2PSApp {
         this.engine.commitPolyline(false);
         return;
       }
+      if (
+        ['arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key) &&
+        this.state.selectedId
+      ) {
+        const selItem = this.state.items.find((it) => it.id === this.state.selectedId);
+        if (selItem && selItem.type === 'text') {
+          e.preventDefault();
+          const step = e.shiftKey ? 10 : 1;
+          const dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
+          const dy = key === 'arrowup' ? step : key === 'arrowdown' ? -step : 0;
+          const nx = Math.max(0, Math.min(this.state.widthPt, selItem.x + dx));
+          const ny = Math.max(0, Math.min(this.state.heightPt, selItem.y + dy));
+          if (nx !== selItem.x || ny !== selItem.y) {
+            this._clearToast();
+            this._pushUndo();
+            selItem.x = nx;
+            selItem.y = ny;
+            this._saveDraft();
+            this._syncAll();
+          }
+          return;
+        }
+      }
       if (key === 'p') this._setTool('pen');
       else if (key === 'l') this._setTool('line');
       else if (key === 'k') this._setTool('polyline');
+      else if (key === 'a') this._setTool('arc');
       else if (key === 'r') this._setTool('rect');
       else if (key === 'o') this._setTool('ellipse');
       else if (key === 't') this._setTool('text');
@@ -954,6 +1101,10 @@ class P2PSApp {
           this.engine.cancelPolyline();
           return;
         }
+        if (this.engine.hasActiveArc()) {
+          this.engine.cancelArc();
+          return;
+        }
         this._dismissEmptyHint();
         this.state.selectedId = null;
         this.state.hoveredId = null;
@@ -968,6 +1119,9 @@ class P2PSApp {
     if (this.state.tool !== tool) {
       this._finalizeActivePolylineIfAny();
       this.engine?.clearSnap();
+      if (this.el.canvas?.dataset.textHover) {
+        this.el.canvas.dataset.textHover = '';
+      }
     }
     this.state.tool = tool;
     this._syncControls();
@@ -1001,7 +1155,10 @@ class P2PSApp {
   _syncControls() {
     this.el.paperSelect.value = this.state.presetKey;
 
-    this.el.undoBtn.disabled = this.undoStack.length === 0 && !this.engine?.hasActivePolyline();
+    this.el.undoBtn.disabled =
+      this.undoStack.length === 0 &&
+      !this.engine?.hasActivePolyline() &&
+      !this.engine?.hasActiveArc();
     this.el.redoBtn.disabled = this.redoStack.length === 0;
     this.el.clearBtn.disabled = this.state.items.length === 0;
     if (this.state.items.length === 0 && this.clearConfirmArmed) {
@@ -1026,11 +1183,11 @@ class P2PSApp {
     const isFillable =
       this.state.tool === 'rect' ||
       this.state.tool === 'ellipse' ||
+      this.state.tool === 'arc' ||
       this.state.tool === 'polyline';
     this.el.fillControls.classList.toggle('is-relevant', isFillable);
     this.el.fillToggleBtn.classList.toggle('is-active', this.state.fillEnabled);
     this.el.fillToggleBtn.setAttribute('aria-pressed', String(this.state.fillEnabled));
-    this.el.customFillColor.value = this.state.fillColor;
 
     this.el.widthSlider.value = String(this.state.lineWidth);
     if (this.state.tool === 'eraser') {
@@ -1107,10 +1264,16 @@ class P2PSApp {
   }
 
   _renderPostScript(includeDraft = false) {
-    const items =
-      includeDraft && this.draftItem
-        ? [...this.state.items, this.draftItem]
-        : this.state.items;
+    let items = this.state.items;
+    if (includeDraft && this.draftItem) {
+      if (this.editingTextId) {
+        items = this.state.items.map((it) =>
+          it.id === this.editingTextId ? this.draftItem : it
+        );
+      } else {
+        items = [...this.state.items, this.draftItem];
+      }
+    }
 
     const compiled = compilePostScript(items, {
       widthPt: this.state.widthPt,
@@ -1140,7 +1303,7 @@ class P2PSApp {
     } else {
       const frag = document.createDocumentFragment();
       compiled.itemBlocks.forEach((blk) => {
-        if (this.draftItem && blk.id === this.draftItem.id) return;
+        if (this.draftItem && !this.editingTextId && blk.id === this.draftItem.id) return;
         const chip = document.createElement('div');
         chip.className = 'ledger-chip';
         chip.dataset.id = blk.id;
@@ -1155,6 +1318,13 @@ class P2PSApp {
           this.state.selectedId = this.state.selectedId === blk.id ? null : blk.id;
           this._syncHighlightClasses(true);
           this.engine.render();
+        });
+        btn.addEventListener('dblclick', () => {
+          const item = this.state.items.find((it) => it.id === blk.id);
+          if (item && item.type === 'text') {
+            this._setTool('text');
+            this._openTextEditor(item);
+          }
         });
 
         const del = document.createElement('button');
