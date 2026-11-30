@@ -1,5 +1,5 @@
 /**
- * Optional sample plates for P2PP so visitors can inspect real multi-operator
+ * Optional sample plates for P2PS so visitors can inspect real multi-operator
  * PostScript output in one click, or clear immediately to draw their own work.
  * Coordinates are defined in normalized 0..1 plate space and mapped to current sheet pt.
  */

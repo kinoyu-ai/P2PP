@@ -1,5 +1,5 @@
 /**
- * Real-time PostScript Level 2 / EPSF-3.0 code compiler for P2PP.
+ * Real-time PostScript Level 2 / EPSF-3.0 code compiler for P2PS.
  *
  * Input coordinates are already in PostScript page space:
  *   origin (0, 0) at bottom-left, X right, Y up, measured in PostScript points (1/72 in).
@@ -125,7 +125,7 @@ export function compilePostScript(items, options) {
   } else {
     headerLines.push('%!PS-Adobe-3.0');
   }
-  headerLines.push('%%Creator: P2PP (Paint to PostScript)');
+  headerLines.push('%%Creator: P2PS (Paint to PostScript)');
   headerLines.push('%%Title: Untitled Plate');
   headerLines.push(`%%BoundingBox: ${bboxForHeader}`);
   if (format === 'eps') {

@@ -1,4 +1,4 @@
-# P2PP — Paint to PostScript
+# P2PS — Paint to PostScript
 
 ブラウザ上で絵（線・図形）を描くと、リアルタイムで有効な **PostScript (`.ps` / `.eps`)** プログラムへ変換される静的ペイントスタジオです。ビルド不要の HTML / CSS / Vanilla JS（ES Modules）で構成されており、GitHub Pages でそのまま動作します。
 

@@ -1,5 +1,5 @@
 ---
-name: P2PP
+name: P2PS
 description: Archival Print Folio design system for a real-time browser paint studio and PostScript (.ps / .eps) code generator.
 colors:
   copper-500: "#a34d20"
@@ -183,13 +183,13 @@ components:
     padding: "6px 14px"
 ---
 
-# Design System: P2PP
+# Design System: P2PS
 
 ## Overview
 
 **Creative North Star: "Archival Print Folio"**
 
-P2PP treats browser-based drawing and real-time PostScript generation as a single physical craft table modeled on intaglio printmaking plates and archival specimen sheets. Deep Prussian slate command chrome frames the outer perimeter of the viewport, enclosing a warm archival stone drafting bed that holds a pure cotton-white drawing plate beside a pale cream-folio PostScript listing. Every stroke committed to the plate is indexed as a numbered catalog entry (`#01`, `#02`, …) synced 1:1 with live syntax-tinted PostScript path blocks and bi-directional copperplate cross-highlighting.
+P2PS treats browser-based drawing and real-time PostScript generation as a single physical craft table modeled on intaglio printmaking plates and archival specimen sheets. Deep Prussian slate command chrome frames the outer perimeter of the viewport, enclosing a warm archival stone drafting bed that holds a pure cotton-white drawing plate beside a pale cream-folio PostScript listing. Every stroke committed to the plate is indexed as a numbered catalog entry (`#01`, `#02`, …) synced 1:1 with live syntax-tinted PostScript path blocks and bi-directional copperplate cross-highlighting.
 
 The visual system is calibrated for high-density, zero-scroll Operate-mode work without falling into either a dark-charcoal IDE/Figma clone or a bare pastel paint applet. High-contrast plane shifts separate drafting chrome from paper surfaces, crisp hairline edges define the print plate and rulers, and warm copperplate umber directs attention strictly to active tools, the bottom-left `(0, 0) pt` PostScript origin, primary `.ps` export, and focused path blocks. Built to execute statically with zero build steps or external network calls, the system relies on local-first Japanese and Latin workhorse fonts and self-contained inline vector iconography.
 
@@ -246,14 +246,14 @@ A disciplined split-temperature archival palette pairing cool deep Prussian slat
 
 ## Typography
 
-**Display Font:** None (Operate-mode studio; the top-bar `P2PP` wordmark uses the UI sans stack at `1.15rem` bold).
+**Display Font:** None (Operate-mode studio; the top-bar `P2PS` wordmark uses the UI sans stack at `1.15rem` bold).
 **Body Font:** BIZ UDPGothic (with Hiragino Kaku Gothic ProN, Yu Gothic UI, Segoe UI, system-ui, sans-serif fallback)
 **Label/Mono Font:** JetBrains Mono (with Cascadia Mono, SFMono-Regular, Consolas, Courier New, monospace fallback)
 
 **Character:** A utilitarian Japanese + Latin workhorse sans paired with crisp tabular monospace keeps bilingual UI labels clean at compact workbench sizes while locking PostScript coordinates, pt readouts, and operator listings into rigid vertical columns.
 
 ### Hierarchy
-- **Headline** (`700`, `1.15rem` desktop / `1.02rem` mobile, `1` line-height, `0.08em` tracking): Application wordmark (`P2PP`) anchored in the top command bar.
+- **Headline** (`700`, `1.15rem` desktop / `1.02rem` mobile, `1` line-height, `0.08em` tracking): Application wordmark (`P2PS`) anchored in the top command bar.
 - **Title** (`700`, `0.9rem`, `1.45` line-height, `0.02em` tracking): Section header for the right PostScript inspector (`PostScript 出力`) and empty-plate prompt title (`0.93rem`).
 - **Body** (`400`, `14px`, `1.45` line-height): Default document typography and concise onboarding copy (empty-plate description steps to `0.82rem` with a `38ch` max measure).
 - **Label** (`500` resting / `600` active & field labels, `0.8rem`, `1.45` line-height): Command bar buttons, selects, and parameter strip controls; dense rail captions (`ペン`, `線色`, `塗り`), ledger badges, and bottom status bar metadata step down to `11.5px` (`11px` on narrow viewports).
@@ -267,7 +267,7 @@ A disciplined split-temperature archival palette pairing cool deep Prussian slat
 
 ## Layout
 
-P2PP runs as a full-bleed `100dvh` (`overflow: hidden`) application grid with zero outer page scroll, keeping drawing plate and live PostScript listing simultaneously visible on desktop (`>= 960px`):
+P2PS runs as a full-bleed `100dvh` (`overflow: hidden`) application grid with zero outer page scroll, keeping drawing plate and live PostScript listing simultaneously visible on desktop (`>= 960px`):
 
 - **Desktop Grid (`>= 960px`):** `grid-template-rows: 52px minmax(0, 1fr) 30px` and `grid-template-columns: 76px minmax(0, 1fr) minmax(360px, 430px)`.
   - **Top Command Bar (`52px`):** Full-width 3-slot grid (`auto minmax(0, 1fr) auto`, `16px` horizontal padding, `14px` gap) grouping brand lockup, paper/sample selectors, and action toolbars with an isolated danger slot (`10px` left padding + `1px` divider).
@@ -280,7 +280,7 @@ P2PP runs as a full-bleed `100dvh` (`overflow: hidden`) application grid with ze
 
 ## Elevation & Depth
 
-P2PP uses a hybrid flat-plane and physical-plate elevation strategy. All structural chrome — top bar, tool rail, parameter strip, inspector header, plate ledger, code pane, and status bar — sits completely flat, relying on color-plane contrast and `1px`/`2px` seams rather than shadows. Drop shadow is reserved exclusively to separate the physical cotton-white drawing plate from the stone table beneath it, plus two transient overlay elements (the dismissible empty-state prompt and bottom status toast).
+P2PS uses a hybrid flat-plane and physical-plate elevation strategy. All structural chrome — top bar, tool rail, parameter strip, inspector header, plate ledger, code pane, and status bar — sits completely flat, relying on color-plane contrast and `1px`/`2px` seams rather than shadows. Drop shadow is reserved exclusively to separate the physical cotton-white drawing plate from the stone table beneath it, plus two transient overlay elements (the dismissible empty-state prompt and bottom status toast).
 
 ### Shadow Vocabulary
 - **Drawing Plate (`--shadow-plate`)** (`box-shadow: 0 14px 30px rgba(27, 42, 61, 0.14), 0 2px 6px rgba(27, 42, 61, 0.08)`): Soft cool-slate ambient and contact shadow lifting `.plate-frame` off the warm stone bed.

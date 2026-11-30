@@ -1,5 +1,5 @@
 /**
- * P2PP application controller — state management, history (Undo/Redo),
+ * P2PS application controller — state management, history (Undo/Redo),
  * live PostScript syntax highlighting & cross-highlighting, shortcuts, and file export.
  */
 
@@ -7,7 +7,8 @@ import { PlateCanvasEngine } from './canvas-engine.js';
 import { compilePostScript } from './postscript.js';
 import { SAMPLE_PLATES } from './samples.js';
 
-const STORAGE_KEY = 'p2pp-studio-v1';
+const STORAGE_KEY = 'p2ps-studio-v1';
+const LEGACY_STORAGE_KEY = 'p2pp-studio-v1';
 const MAX_HISTORY = 100;
 
 export const PAPER_PRESETS = {
@@ -88,7 +89,7 @@ function cloneItems(items) {
   );
 }
 
-class P2PPApp {
+class P2PSApp {
   constructor() {
     this.state = {
       presetKey: 'plate43',
@@ -112,6 +113,7 @@ class P2PPApp {
       selectedId: null,
       hoveredId: null,
       lastCompile: null,
+      hintDismissed: false,
       mobileTab: 'canvas', // 'canvas' | 'code'
     };
 
@@ -141,6 +143,8 @@ class P2PPApp {
       plateFrame: $('plateFrame'),
       emptyHint: $('plateEmptyHint'),
       emptySampleBtn: $('emptySampleBtn'),
+      emptyCloseBtn: $('emptyCloseBtn'),
+      emptyDismissBtn: $('emptyDismissBtn'),
 
       // Header controls
       paperSelect: $('paperPreset'),
@@ -197,6 +201,7 @@ class P2PPApp {
       stageEl: this.el.stage,
       plateFrameEl: this.el.plateFrame,
       callbacks: {
+        onCanvasInteract: () => this._dismissEmptyHint(),
         onCursorMove: (pt) => this._updateCursorReadout(pt),
         onDraftChange: (draft) => {
           this.draftItem = draft;
@@ -282,6 +287,7 @@ class P2PPApp {
     this.state.items = [];
     this.state.selectedId = null;
     this.state.hoveredId = null;
+    this.state.hintDismissed = true;
     this._disarmClear();
     this._saveDraft();
     this._syncAll();
@@ -295,9 +301,17 @@ class P2PPApp {
     this.state.items = sample.build(this.state.widthPt, this.state.heightPt);
     this.state.selectedId = null;
     this.state.hoveredId = null;
+    this.state.hintDismissed = true;
     this._saveDraft();
     this._syncAll();
     this._showToast(`サンプル「${sample.name}」を読み込みました`);
+  }
+
+  _dismissEmptyHint() {
+    if (this.state.hintDismissed) return;
+    this.state.hintDismissed = true;
+    this._updateEmptyState();
+    this._saveDraft();
   }
 
   _armOrExecuteClear() {
@@ -391,7 +405,7 @@ class P2PPApp {
     const a = document.createElement('a');
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     a.href = url;
-    a.download = `p2pp-plate-${stamp}.${format}`;
+    a.download = `p2ps-plate-${stamp}.${format}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
@@ -422,6 +436,14 @@ class P2PPApp {
 
     this.el.emptySampleBtn?.addEventListener('click', () => {
       this.loadSample(SAMPLE_PLATES[0].id);
+    });
+
+    this.el.emptyCloseBtn?.addEventListener('click', () => {
+      this._dismissEmptyHint();
+    });
+
+    this.el.emptyDismissBtn?.addEventListener('click', () => {
+      this._dismissEmptyHint();
     });
 
     // Undo / Redo / Clear / Copy / Export
@@ -595,6 +617,7 @@ class P2PPApp {
         e.preventDefault();
         this.deleteItemById(this.state.selectedId);
       } else if (key === 'escape') {
+        this._dismissEmptyHint();
         this.state.selectedId = null;
         this.state.hoveredId = null;
         this._disarmClear();
@@ -620,8 +643,8 @@ class P2PPApp {
   }
 
   _updateEmptyState() {
-    const isEmpty = this.state.items.length === 0 && !this.draftItem;
-    this.el.emptyHint.classList.toggle('is-hidden', !isEmpty);
+    const showHint = !this.state.hintDismissed && this.state.items.length === 0 && !this.draftItem;
+    this.el.emptyHint.classList.toggle('is-hidden', !showHint);
   }
 
   _syncControls() {
@@ -883,6 +906,7 @@ class P2PPApp {
         format: this.state.format,
         includeComments: this.state.includeComments,
         lineCap: this.state.lineCap,
+        hintDismissed: this.state.hintDismissed,
         items: this.state.items,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -893,7 +917,7 @@ class P2PPApp {
 
   _loadDraft() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
+      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
       if (saved.presetKey && PAPER_PRESETS[saved.presetKey]) {
@@ -917,6 +941,9 @@ class P2PPApp {
         this.state.lineCap = saved.lineCap;
         this.state.lineJoin = saved.lineCap;
       }
+      if (typeof saved.hintDismissed === 'boolean') {
+        this.state.hintDismissed = saved.hintDismissed;
+      }
       if (Array.isArray(saved.items)) {
         this.state.items = saved.items;
       }
@@ -927,5 +954,5 @@ class P2PPApp {
 }
 
 window.addEventListener('DOMContentLoaded', () => {
-  window.__p2pp = new P2PPApp();
+  window.__p2ps = new P2PSApp();
 });

@@ -1,5 +1,5 @@
 /**
- * High-DPI Canvas rendering engine & pointer interaction controller for P2PP.
+ * High-DPI Canvas rendering engine & pointer interaction controller for P2PS.
  *
  * All stored drawing objects use PostScript page coordinates:
  *   x in [0, widthPt] (left -> right)
@@ -177,6 +177,7 @@ export class PlateCanvasEngine {
     const pt = this.getEventPsPoint(e);
     this.cursorPs = pt;
     this.dragStartPs = pt;
+    this.callbacks.onCanvasInteract?.();
     this.callbacks.onCursorMove?.(pt);
 
     const tool = this.state.tool;

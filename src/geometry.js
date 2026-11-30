@@ -1,5 +1,5 @@
 /**
- * Geometry & vector simplification utilities for P2PP.
+ * Geometry & vector simplification utilities for P2PS.
  * All coordinates are in PostScript page space (points, bottom-left origin)
  * or canvas space consistently — pure 2D math functions.
  */

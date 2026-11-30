@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>P2PP — Paint to PostScript</title>
+  <title>P2PS — Paint to PostScript</title>
   <meta name="description" content="ブラウザで描いた線や図形をリアルタイムで有効な PostScript (.ps / .eps) へ変換するペイントスタジオ。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='5' fill='%231b2a3d'/%3E%3Cpath d='M7 23 C11 10, 21 10, 25 19' fill='none' stroke='%23f6f3ec' stroke-width='2.6' stroke-linecap='round'/%3E%3Ccircle cx='7' cy='23' r='2.5' fill='%23d47644'/%3E%3Ccircle cx='25' cy='19' r='2.5' fill='%23d47644'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./styles.css" />
@@ -19,7 +19,7 @@
           <circle cx="6" cy="17" r="2" fill="#d97f4e" />
           <circle cx="18" cy="14.5" r="2" fill="#d97f4e" />
         </svg>
-        <h1>P2PP</h1>
+        <h1>P2PS</h1>
         <span class="brand-sub">Paint to PostScript</span>
       </div>
 
@@ -238,11 +238,19 @@
             <div class="origin-tag" aria-hidden="true">+ (0, 0) pt</div>
             <div id="plateEmptyHint" class="plate-empty-hint">
               <div class="plate-empty-card">
+                <button id="emptyCloseBtn" type="button" class="empty-close-btn" aria-label="案内を閉じる" title="閉じる (Esc)">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">
+                    <path d="M4 4L12 12M12 4L4 12" />
+                  </svg>
+                </button>
                 <p class="empty-title">ここに描くと、PostScript コードが即座に生成されます</p>
                 <p class="empty-desc">
                   ペン・直線・矩形・楕円・消しゴムに対応。<span class="empty-hint-desktop">Shiftキーで正円・正方形・45°直線を描けます。</span>
                 </p>
-                <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>
+                <div class="empty-actions">
+                  <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>
+                  <button id="emptyDismissBtn" type="button" class="empty-dismiss-btn">閉じて描く</button>
+                </div>
               </div>
             </div>
           </div>

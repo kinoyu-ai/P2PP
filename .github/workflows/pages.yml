@@ -1,4 +1,4 @@
-name: Deploy P2PP to GitHub Pages
+name: Deploy P2PS to GitHub Pages
 
 on:
   push:

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "generatedAt": "2026-11-30T03:47:00Z",
-  "title": "Design System: P2PP",
+  "title": "Design System: P2PS",
   "extensions": {
     "colorMeta": {
       "copper-500": {
@@ -383,7 +383,7 @@
     "typographyMeta": {
       "headline": {
         "displayName": "Headline",
-        "purpose": "Top command bar application wordmark (P2PP)."
+        "purpose": "Top command bar application wordmark (P2PS)."
       },
       "title": {
         "displayName": "Title",
@@ -537,7 +537,7 @@
   ],
   "narrative": {
     "northStar": "Archival Print Folio",
-    "overview": "P2PP treats browser-based drawing and real-time PostScript generation as a single physical craft table modeled on intaglio printmaking plates and archival specimen sheets. Deep Prussian slate command chrome frames the outer perimeter of the viewport, enclosing a warm archival stone drafting bed that holds a pure cotton-white drawing plate beside a pale cream-folio PostScript listing. Every stroke committed to the plate is indexed as a numbered catalog entry (#01, #02, …) synced 1:1 with live syntax-tinted PostScript path blocks and bi-directional copperplate cross-highlighting.\n\nThe visual system is calibrated for high-density, zero-scroll Operate-mode work without falling into either a dark-charcoal IDE/Figma clone or a bare pastel paint applet. High-contrast plane shifts separate drafting chrome from paper surfaces, crisp hairline edges define the print plate and rulers, and warm copperplate umber directs attention strictly to active tools, the bottom-left (0, 0) pt PostScript origin, primary .ps export, and focused path blocks. Built to execute statically with zero build steps or external network calls, the system relies on local-first Japanese and Latin workhorse fonts and self-contained inline vector iconography.",
+    "overview": "P2PS treats browser-based drawing and real-time PostScript generation as a single physical craft table modeled on intaglio printmaking plates and archival specimen sheets. Deep Prussian slate command chrome frames the outer perimeter of the viewport, enclosing a warm archival stone drafting bed that holds a pure cotton-white drawing plate beside a pale cream-folio PostScript listing. Every stroke committed to the plate is indexed as a numbered catalog entry (#01, #02, …) synced 1:1 with live syntax-tinted PostScript path blocks and bi-directional copperplate cross-highlighting.\n\nThe visual system is calibrated for high-density, zero-scroll Operate-mode work without falling into either a dark-charcoal IDE/Figma clone or a bare pastel paint applet. High-contrast plane shifts separate drafting chrome from paper surfaces, crisp hairline edges define the print plate and rulers, and warm copperplate umber directs attention strictly to active tools, the bottom-left (0, 0) pt PostScript origin, primary .ps export, and focused path blocks. Built to execute statically with zero build steps or external network calls, the system relies on local-first Japanese and Latin workhorse fonts and self-contained inline vector iconography.",
     "keyCharacteristics": [
       "Dark Prussian slate perimeter chrome framing a bright warm-stone drafting workbench and pure cotton-white drawing plate.",
       "Exclusive Copperplate Umber focus voice paired with cool Archival Steel for PostScript operators, technical toggles, and geometry overlays.",
