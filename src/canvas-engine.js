@@ -5,16 +5,18 @@
  *   x in [0, widthPt] (left -> right)
  *   y in [0, heightPt] (bottom -> top)
  *
- * Rendering converts PS coordinates to canvas CSS pixels on the fly, ensuring
- * exact WYSIWYG parity with compiled PostScript output at any viewport zoom.
+ * Supports magnetic point snapping across all tools, continuous polyline chains,
+ * non-destructive freehand resampling preview, and exact WYSIWYG PostScript parity.
  */
 
 import {
-  dedupePoints,
-  simplifyRDP,
+  dist,
+  processFreehandPoints,
   pointsToCubicBeziers,
   snapAngle45,
   constrainSquare,
+  collectSnapTargets,
+  findSnapTarget,
   getItemBounds,
   hitTestShape,
   eraseFromFreehand,
@@ -22,6 +24,8 @@ import {
 
 const LINECAP_MAP = ['butt', 'round', 'square'];
 const LINEJOIN_MAP = ['miter', 'round', 'bevel'];
+const SNAP_RADIUS_PX = 14;
+const APPROACH_RADIUS_PX = 56;
 
 export class PlateCanvasEngine {
   constructor({
@@ -48,9 +52,14 @@ export class PlateCanvasEngine {
     this.isPointerDown = false;
     this.activePointerId = null;
     this.draftItem = null;
+    this.polylineDraft = null;
     this.dragStartPs = null;
     this.cursorPs = null;
+    this.activeSnap = null;
     this.eraserDirty = false;
+    this.lastPolylineTapTime = 0;
+    this.lastPolylineTapPt = null;
+    this.shiftHeld = false;
 
     this.state = null;
 
@@ -68,6 +77,77 @@ export class PlateCanvasEngine {
     } else {
       this.render();
     }
+  }
+
+  hasActivePolyline() {
+    return Boolean(this.polylineDraft && this.polylineDraft.points.length > 0);
+  }
+
+  getActivePolylineCount() {
+    return this.polylineDraft ? this.polylineDraft.points.length : 0;
+  }
+
+  clearSnap() {
+    if (!this.activeSnap) return;
+    this.activeSnap = null;
+    this.callbacks.onCursorMove?.(this.cursorPs, null);
+  }
+
+  commitPolyline(forceClose = false) {
+    if (!this.polylineDraft) return false;
+    const pts = this.polylineDraft.points;
+    const closed = forceClose && pts.length >= 3;
+    const item = {
+      ...this.polylineDraft,
+      points: pts.map((p) => ({ x: p.x, y: p.y })),
+      closed,
+    };
+    this.polylineDraft = null;
+    this.clearSnap();
+    this.callbacks.onPolylineStateChange?.(null);
+
+    if (item.points.length >= 2) {
+      this.callbacks.onCommitItem?.(item);
+      return true;
+    }
+    this.callbacks.onDraftChange?.(null);
+    this.render();
+    return false;
+  }
+
+  undoPolylineVertex() {
+    if (!this.polylineDraft) return false;
+    this.polylineDraft.points.pop();
+    this.clearSnap();
+    if (this.polylineDraft.points.length === 0) {
+      this.polylineDraft = null;
+      this.callbacks.onPolylineStateChange?.(null);
+      this.callbacks.onDraftChange?.(null);
+    } else {
+      this.callbacks.onPolylineStateChange?.(this.polylineDraft);
+      this.callbacks.onDraftChange?.(this._buildPolylinePreviewDraft());
+    }
+    this.render();
+    return true;
+  }
+
+  cancelPolyline() {
+    if (!this.polylineDraft) return false;
+    this.polylineDraft = null;
+    this.clearSnap();
+    this.callbacks.onPolylineStateChange?.(null);
+    this.callbacks.onDraftChange?.(null);
+    this.render();
+    return true;
+  }
+
+  _buildPolylinePreviewDraft() {
+    if (!this.polylineDraft || this.polylineDraft.points.length < 2) return null;
+    return {
+      ...this.polylineDraft,
+      points: this.polylineDraft.points.map((p) => ({ x: p.x, y: p.y })),
+      closed: false,
+    };
   }
 
   psToCanvas(pt) {
@@ -94,6 +174,75 @@ export class PlateCanvasEngine {
     return this.canvasToPs(px, py);
   }
 
+  _getSnapTargets() {
+    if (!this.state || !this.state.snapEnabled || this.state.tool === 'eraser') {
+      return [];
+    }
+    const targets = collectSnapTargets(this.state.items, this.state.sampleStep);
+
+    // Add active polyline start point so users can snap-close a polygon effortlessly
+    if (this.polylineDraft && this.polylineDraft.points.length >= 3) {
+      const start = this.polylineDraft.points[0];
+      targets.push({
+        x: start.x,
+        y: start.y,
+        kind: 'close',
+        label: '始点・閉じる',
+        priority: 0,
+      });
+    }
+
+    // Add active polyline existing vertices (excluding the immediately previous vertex)
+    if (this.polylineDraft && this.polylineDraft.points.length >= 2) {
+      for (let i = 1; i < this.polylineDraft.points.length - 1; i++) {
+        const p = this.polylineDraft.points[i];
+        targets.push({ x: p.x, y: p.y, kind: 'vertex', label: '頂点', priority: 1 });
+      }
+    }
+
+    // Allow snapping a freehand stroke's end back to its own start point for closed loops
+    if (
+      this.draftItem &&
+      this.draftItem.type === 'freehand' &&
+      this.draftItem.points.length > 10
+    ) {
+      const s = this.draftItem.points[0];
+      const cur = this.draftItem.points[this.draftItem.points.length - 1];
+      if (dist(s, cur) > 12 / this.scale) {
+        targets.push({ x: s.x, y: s.y, kind: 'close', label: '始点に繋ぐ', priority: 1 });
+      }
+    }
+
+    return targets;
+  }
+
+  _resolvePoint(rawPt, { altKey = false, shiftKey = false, anchorPt = null, mode = 'free' } = {}) {
+    if (!this.state) return { pt: rawPt, snap: null };
+
+    // Apply Shift geometric constraint first when dragging
+    let candidate = rawPt;
+    if (shiftKey && anchorPt) {
+      if (mode === 'angle45') {
+        candidate = snapAngle45(anchorPt, rawPt);
+      } else if (mode === 'square') {
+        candidate = constrainSquare(anchorPt, rawPt);
+      }
+    }
+
+    if (!this.state.snapEnabled || altKey || this.state.tool === 'eraser') {
+      return { pt: candidate, snap: null };
+    }
+
+    const targets = this._getSnapTargets();
+    const radiusPt = SNAP_RADIUS_PX / this.scale;
+    // Check magnetic snap against raw pointer (and constrained point)
+    const snap = findSnapTarget(rawPt, targets, radiusPt);
+    if (snap) {
+      return { pt: { x: snap.x, y: snap.y }, snap };
+    }
+    return { pt: candidate, snap: null };
+  }
+
   resize() {
     if (!this.state || !this.stageEl) return;
     const rect = this.stageEl.getBoundingClientRect();
@@ -108,7 +257,6 @@ export class PlateCanvasEngine {
     const wPt = this.state.widthPt;
     const hPt = this.state.heightPt;
     const rawScale = Math.min(availW / wPt, availH / hPt);
-    // Cap scale slightly so plates never look awkwardly giant on ultrawide monitors
     this.scale = Math.max(0.25, Math.min(rawScale, 1.8));
 
     this.cssWidth = Math.round(wPt * this.scale);
@@ -148,10 +296,17 @@ export class PlateCanvasEngine {
     this.canvas.addEventListener('pointermove', (e) => this._onPointerMove(e));
     this.canvas.addEventListener('pointerup', (e) => this._onPointerUp(e));
     this.canvas.addEventListener('pointercancel', (e) => this._onPointerUp(e));
+    this.canvas.addEventListener('dblclick', (e) => {
+      if (this.state?.tool === 'polyline' && this.polylineDraft && this.polylineDraft.points.length >= 2) {
+        e.preventDefault();
+        this.commitPolyline(false);
+      }
+    });
     this.canvas.addEventListener('pointerleave', () => {
       if (!this.isPointerDown) {
         this.cursorPs = null;
-        this.callbacks.onCursorMove?.(null);
+        this.activeSnap = null;
+        this.callbacks.onCursorMove?.(null, null);
         this.renderRulers();
         this.render();
       }
@@ -170,22 +325,97 @@ export class PlateCanvasEngine {
   _onPointerDown(e) {
     if (!this.state || e.button !== 0) return;
     e.preventDefault();
+    this.callbacks.onCanvasInteract?.();
+
+    const rawPt = this.getEventPsPoint(e);
+    const tool = this.state.tool;
+    this.shiftHeld = e.shiftKey;
+
+    // Polyline mode works by clicking sequential vertices (with live magnetic snap)
+    if (tool === 'polyline') {
+      const prevPt =
+        this.polylineDraft && this.polylineDraft.points.length > 0
+          ? this.polylineDraft.points[this.polylineDraft.points.length - 1]
+          : null;
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: prevPt,
+        mode: 'angle45',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+
+      const now = performance.now();
+      const isDoubleTap =
+        this.polylineDraft &&
+        this.polylineDraft.points.length >= 2 &&
+        this.lastPolylineTapPt &&
+        now - this.lastPolylineTapTime < 340 &&
+        dist(pt, this.lastPolylineTapPt) < 10 / this.scale;
+
+      this.lastPolylineTapTime = now;
+      this.lastPolylineTapPt = pt;
+
+      if (isDoubleTap) {
+        this.commitPolyline(false);
+        return;
+      }
+
+      // Clicking start vertex closes the polygon cleanly
+      if (snap && snap.kind === 'close' && this.polylineDraft && this.polylineDraft.points.length >= 3) {
+        this.commitPolyline(true);
+        return;
+      }
+
+      if (!this.polylineDraft) {
+        const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+        this.polylineDraft = {
+          id,
+          type: 'polyline',
+          points: [{ x: pt.x, y: pt.y }],
+          closed: false,
+          color: this.state.strokeColor,
+          fillColor: this.state.fillColor,
+          lineWidth: this.state.lineWidth,
+          strokeEnabled: this.state.strokeEnabled,
+          fillEnabled: this.state.fillEnabled,
+        };
+      } else {
+        // Avoid accidental zero-distance duplicate vertex
+        const last = this.polylineDraft.points[this.polylineDraft.points.length - 1];
+        if (!last || dist(last, pt) >= 1) {
+          this.polylineDraft.points.push({ x: pt.x, y: pt.y });
+        }
+        // Keep current color/width/fill updated while editing chain
+        this.polylineDraft.color = this.state.strokeColor;
+        this.polylineDraft.fillColor = this.state.fillColor;
+        this.polylineDraft.lineWidth = this.state.lineWidth;
+        this.polylineDraft.fillEnabled = this.state.fillEnabled;
+      }
+
+      this.callbacks.onPolylineStateChange?.(this.polylineDraft);
+      this.callbacks.onDraftChange?.(this._buildPolylinePreviewDraft());
+      this.render();
+      return;
+    }
+
     this.canvas.setPointerCapture(e.pointerId);
     this.isPointerDown = true;
     this.activePointerId = e.pointerId;
 
-    const pt = this.getEventPsPoint(e);
+    const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
     this.cursorPs = pt;
+    this.activeSnap = snap;
     this.dragStartPs = pt;
-    this.callbacks.onCanvasInteract?.();
-    this.callbacks.onCursorMove?.(pt);
+    this.callbacks.onCursorMove?.(pt, snap);
 
-    const tool = this.state.tool;
     const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
     if (tool === 'eraser') {
       this.eraserDirty = false;
-      this._applyEraserAt(pt);
+      this._applyEraserAt(rawPt);
       this.render();
       return;
     }
@@ -249,20 +479,32 @@ export class PlateCanvasEngine {
 
   _onPointerMove(e) {
     if (!this.state) return;
-    const pt = this.getEventPsPoint(e);
-    this.cursorPs = pt;
-    this.callbacks.onCursorMove?.(pt);
-    this.renderRulers();
+    const rawPt = this.getEventPsPoint(e);
+    this.shiftHeld = e.shiftKey;
 
     if (!this.isPointerDown || e.pointerId !== this.activePointerId) {
-      if (this.state.tool === 'eraser') {
-        this.render();
-      }
+      const anchor =
+        this.state.tool === 'polyline' && this.polylineDraft && this.polylineDraft.points.length > 0
+          ? this.polylineDraft.points[this.polylineDraft.points.length - 1]
+          : null;
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: anchor,
+        mode: anchor ? 'angle45' : 'free',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+      this.render();
       return;
     }
 
     if (this.state.tool === 'eraser') {
-      this._applyEraserAt(pt);
+      this.cursorPs = rawPt;
+      this.activeSnap = null;
+      this.callbacks.onCursorMove?.(rawPt, null);
+      this._applyEraserAt(rawPt);
       this.render();
       return;
     }
@@ -270,27 +512,56 @@ export class PlateCanvasEngine {
     if (!this.draftItem) return;
 
     if (this.draftItem.type === 'freehand') {
+      const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+
       const pts = this.draftItem.points;
       const last = pts[pts.length - 1];
-      if (!last || Math.hypot(pt.x - last.x, pt.y - last.y) >= 1.2) {
+      if (!last || dist(pt, last) >= 1.0) {
         pts.push(pt);
       }
     } else if (this.draftItem.type === 'line') {
-      const target = e.shiftKey ? snapAngle45(this.dragStartPs, pt) : pt;
-      this.draftItem.x2 = target.x;
-      this.draftItem.y2 = target.y;
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: this.dragStartPs,
+        mode: 'angle45',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+      this.draftItem.x2 = pt.x;
+      this.draftItem.y2 = pt.y;
     } else if (this.draftItem.type === 'rect') {
-      const target = e.shiftKey ? constrainSquare(this.dragStartPs, pt) : pt;
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: this.dragStartPs,
+        mode: 'square',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
       this.draftItem.x = this.dragStartPs.x;
       this.draftItem.y = this.dragStartPs.y;
-      this.draftItem.w = target.x - this.dragStartPs.x;
-      this.draftItem.h = target.y - this.dragStartPs.y;
+      this.draftItem.w = pt.x - this.dragStartPs.x;
+      this.draftItem.h = pt.y - this.dragStartPs.y;
     } else if (this.draftItem.type === 'ellipse') {
-      const target = e.shiftKey ? constrainSquare(this.dragStartPs, pt) : pt;
-      this.draftItem.cx = (this.dragStartPs.x + target.x) / 2;
-      this.draftItem.cy = (this.dragStartPs.y + target.y) / 2;
-      this.draftItem.rx = Math.abs(target.x - this.dragStartPs.x) / 2;
-      this.draftItem.ry = Math.abs(target.y - this.dragStartPs.y) / 2;
+      const { pt, snap } = this._resolvePoint(rawPt, {
+        altKey: e.altKey,
+        shiftKey: e.shiftKey,
+        anchorPt: this.dragStartPs,
+        mode: 'square',
+      });
+      this.cursorPs = pt;
+      this.activeSnap = snap;
+      this.callbacks.onCursorMove?.(pt, snap);
+      this.draftItem.cx = (this.dragStartPs.x + pt.x) / 2;
+      this.draftItem.cy = (this.dragStartPs.y + pt.y) / 2;
+      this.draftItem.rx = Math.abs(pt.x - this.dragStartPs.x) / 2;
+      this.draftItem.ry = Math.abs(pt.y - this.dragStartPs.y) / 2;
     }
 
     this.callbacks.onDraftChange?.(this.draftItem);
@@ -315,12 +586,19 @@ export class PlateCanvasEngine {
     }
 
     const finished = this.draftItem;
+    // If finishing a freehand stroke while magnetically snapped, lock exact final point
+    if (finished && finished.type === 'freehand' && this.activeSnap) {
+      const last = finished.points[finished.points.length - 1];
+      if (!last || dist(last, this.activeSnap) > 0.01) {
+        finished.points.push({ x: this.activeSnap.x, y: this.activeSnap.y });
+      }
+    }
+
     this.draftItem = null;
     this.dragStartPs = null;
 
     if (!finished) return;
 
-    // Validate minimum geometry before committing
     let valid = true;
     if (finished.type === 'line') {
       valid = Math.hypot(finished.x2 - finished.x1, finished.y2 - finished.y1) >= 1.5;
@@ -389,38 +667,191 @@ export class PlateCanvasEngine {
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, this.cssWidth, this.cssHeight);
 
-    // Optional PostScript coordinate grid (anchored to bottom-left 0,0)
     if (this.state.showGrid) {
       this._drawGrid(ctx);
     }
 
-    // Optional live BoundingBox overlay
     if (this.state.showBBox && this.state.lastCompile?.hasContent) {
       this._drawBoundingBox(ctx, this.state.lastCompile.bbox);
     }
 
     const activeHighlightId = this.state.hoveredId || this.state.selectedId;
 
-    // Render committed items
     this.state.items.forEach((item, index) => {
       const isHighlighted = item.id === activeHighlightId;
       this._drawItem(ctx, item, false, isHighlighted, index);
     });
 
-    // Render active draft item on top
+    // Live node preview on all freehand strokes while actively adjusting the sampling slider
+    if (this.state.showSampleNodes) {
+      this._drawSamplingPreviewNodes(ctx);
+    }
+
     if (this.draftItem) {
       this._drawItem(ctx, this.draftItem, true, false, this.state.items.length);
     }
 
-    // Bottom-left PostScript origin crosshair
+    if (this.polylineDraft) {
+      this._drawActivePolyline(ctx);
+    }
+
+    // Approachable snap anchors + magnetic lock reticle
+    if (this.state.snapEnabled && this.state.tool !== 'eraser') {
+      this._drawSnapGuides(ctx);
+    }
+
     this._drawOriginMarker(ctx);
 
-    // Eraser circular brush cursor
     if (this.state.tool === 'eraser' && this.cursorPs) {
       this._drawEraserCursor(ctx, this.cursorPs);
     }
 
     this.renderRulers();
+  }
+
+  _drawSamplingPreviewNodes(ctx) {
+    ctx.save();
+    for (const item of this.state.items) {
+      if (item.type !== 'freehand') continue;
+      const pts = processFreehandPoints(item.points, this.state.sampleStep);
+      ctx.fillStyle = '#ffffff';
+      ctx.strokeStyle = '#a34d20';
+      ctx.lineWidth = 1.4;
+      for (const p of pts) {
+        const c = this.psToCanvas(p);
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 2.8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  _drawActivePolyline(ctx) {
+    const pts = this.polylineDraft.points;
+    if (pts.length === 0) return;
+
+    ctx.save();
+    ctx.lineCap = LINECAP_MAP[this.state.lineCap] || 'round';
+    ctx.lineJoin = LINEJOIN_MAP[this.state.lineJoin] || 'round';
+
+    const lwPx = Math.max(1, (this.polylineDraft.lineWidth || 2) * this.scale);
+
+    // Draw placed segments
+    if (pts.length >= 2) {
+      ctx.beginPath();
+      const first = this.psToCanvas(pts[0]);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const c = this.psToCanvas(pts[i]);
+        ctx.lineTo(c.x, c.y);
+      }
+      ctx.strokeStyle = this.polylineDraft.color;
+      ctx.lineWidth = lwPx;
+      ctx.stroke();
+    }
+
+    // Rubber-band preview segment from last vertex to cursor
+    if (this.cursorPs) {
+      const last = this.psToCanvas(pts[pts.length - 1]);
+      const cur = this.psToCanvas(this.cursorPs);
+      ctx.save();
+      ctx.strokeStyle = this.activeSnap ? '#a34d20' : '#335c81';
+      ctx.lineWidth = Math.max(1.25, lwPx * 0.75);
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y);
+      ctx.lineTo(cur.x, cur.y);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Draw placed vertex pins (highlight start vertex so user sees where to close)
+    pts.forEach((p, idx) => {
+      const c = this.psToCanvas(p);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, idx === 0 && pts.length >= 3 ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = idx === 0 ? '#a34d20' : '#ffffff';
+      ctx.strokeStyle = idx === 0 ? '#ffffff' : '#335c81';
+      ctx.lineWidth = 1.6;
+      ctx.fill();
+      ctx.stroke();
+    });
+
+    ctx.restore();
+  }
+
+  _drawSnapGuides(ctx) {
+    if (!this.cursorPs) return;
+    const targets = this._getSnapTargets();
+    if (targets.length === 0) return;
+
+    const approachPt = APPROACH_RADIUS_PX / this.scale;
+    ctx.save();
+
+    // Gently reveal nearby connectable endpoints/corners within approach radius
+    for (const t of targets) {
+      if (t.priority > 1 && t.kind !== 'close') continue;
+      if (dist(this.cursorPs, t) > approachPt) continue;
+      const c = this.psToCanvas(t);
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+      ctx.strokeStyle = '#335c81';
+      ctx.lineWidth = 1.5;
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Vivid copperplate magnetic lock reticle when actively snapped
+    if (this.activeSnap) {
+      const c = this.psToCanvas(this.activeSnap);
+      ctx.strokeStyle = '#a34d20';
+      ctx.fillStyle = 'rgba(163, 77, 32, 0.16)';
+      ctx.lineWidth = 1.8;
+
+      if (this.activeSnap.kind === 'close') {
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        // Crisp rotated diamond target reticle
+        ctx.save();
+        ctx.translate(c.x, c.y);
+        ctx.rotate(Math.PI / 4);
+        ctx.fillRect(-5.5, -5.5, 11, 11);
+        ctx.strokeRect(-5.5, -5.5, 11, 11);
+        ctx.restore();
+      }
+
+      // Center pin
+      ctx.fillStyle = '#a34d20';
+      ctx.beginPath();
+      ctx.arc(c.x, c.y, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Compact coordinate + kind pill beside snap point
+      const digits = this.state.integerOutput ? 0 : 1;
+      const tag = `${this.activeSnap.label} (${this.activeSnap.x.toFixed(digits)}, ${this.activeSnap.y.toFixed(digits)})`;
+      ctx.font = '600 10.5px "JetBrains Mono", Consolas, monospace';
+      const tw = ctx.measureText(tag).width;
+      const padX = 6;
+      const boxW = tw + padX * 2;
+      const boxH = 18;
+      let bx = c.x + 11;
+      let by = c.y - 24;
+      if (bx + boxW > this.cssWidth - 4) bx = c.x - boxW - 11;
+      if (by < 4) by = c.y + 10;
+
+      ctx.fillStyle = '#1b2a3d';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.fillStyle = '#f6f3ec';
+      ctx.fillText(tag, bx + padX, by + 12.5);
+    }
+
+    ctx.restore();
   }
 
   _drawGrid(ctx) {
@@ -432,7 +863,6 @@ export class PlateCanvasEngine {
     ctx.save();
     ctx.lineWidth = 1;
 
-    // Vertical lines (X from 0 to wPt)
     for (let x = minorStep; x < wPt; x += minorStep) {
       const cx = Math.round(x * this.scale) + 0.5;
       ctx.strokeStyle = x % majorStep === 0 ? '#e3ddd0' : '#f1ede4';
@@ -442,7 +872,6 @@ export class PlateCanvasEngine {
       ctx.stroke();
     }
 
-    // Horizontal lines (Y from 0 at bottom upward to hPt)
     for (let y = minorStep; y < hPt; y += minorStep) {
       const cy = Math.round((hPt - y) * this.scale) + 0.5;
       ctx.strokeStyle = y % majorStep === 0 ? '#e3ddd0' : '#f1ede4';
@@ -475,9 +904,9 @@ export class PlateCanvasEngine {
     const tw = ctx.measureText(label).width;
     const lx = Math.max(4, Math.min(this.cssWidth - tw - 12, x));
     const ly = y > 18 ? y - 16 : y + 4;
-    ctx.fillStyle = 'rgba(245, 241, 232, 0.94)';
+    ctx.fillStyle = 'rgba(243, 239, 230, 0.94)';
     ctx.fillRect(lx, ly, tw + 8, 14);
-    ctx.fillStyle = '#264b6d';
+    ctx.fillStyle = '#21486b';
     ctx.fillText(label, lx + 4, ly + 10.5);
     ctx.restore();
   }
@@ -487,7 +916,6 @@ export class PlateCanvasEngine {
     const ox = 0.5;
     const oy = this.cssHeight - 0.5;
 
-    // Subtle L-shaped axis vectors along bottom-left corner
     ctx.strokeStyle = '#a34d20';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
@@ -520,13 +948,12 @@ export class PlateCanvasEngine {
 
   _traceItemPath(ctx, item, isDraft) {
     const curveMode = this.state.curveMode;
-    const tol = this.state.simplifyTolerance;
+    const sampleStep = this.state.sampleStep;
 
     if (item.type === 'freehand') {
-      const raw = dedupePoints(item.points);
-      if (raw.length === 0) return { isDot: false, vertices: [] };
+      const pts = isDraft ? item.points : processFreehandPoints(item.points, sampleStep);
+      if (pts.length === 0) return { isDot: false, vertices: [] };
 
-      const pts = isDraft ? raw : simplifyRDP(raw, tol);
       if (pts.length === 1) {
         const c = this.psToCanvas(pts[0]);
         const r = Math.max(0.5, (item.lineWidth || 2) / 2) * this.scale;
@@ -553,6 +980,20 @@ export class PlateCanvasEngine {
           ctx.lineTo(p.x, p.y);
         }
       }
+      return { isDot: false, vertices: pts };
+    }
+
+    if (item.type === 'polyline') {
+      const pts = item.points || [];
+      if (pts.length < 2) return { isDot: false, vertices: pts };
+      ctx.beginPath();
+      const first = this.psToCanvas(pts[0]);
+      ctx.moveTo(first.x, first.y);
+      for (let i = 1; i < pts.length; i++) {
+        const p = this.psToCanvas(pts[i]);
+        ctx.lineTo(p.x, p.y);
+      }
+      if (item.closed) ctx.closePath();
       return { isDot: false, vertices: pts };
     }
 
@@ -605,10 +1046,11 @@ export class PlateCanvasEngine {
     const { isDot, vertices } = this._traceItemPath(ctx, item, isDraft);
 
     const strokeEnabled = item.strokeEnabled !== false;
-    const fillEnabled = Boolean(item.fillEnabled) && (item.type === 'rect' || item.type === 'ellipse');
+    const fillEnabled =
+      Boolean(item.fillEnabled) &&
+      (item.type === 'rect' || item.type === 'ellipse' || (item.type === 'polyline' && item.closed));
     const lwPx = Math.max(0.75, (item.lineWidth || 2) * this.scale);
 
-    // Copperplate-umber focus halo behind highlighted item
     if (isHighlighted && !isDraft) {
       ctx.save();
       ctx.strokeStyle = 'rgba(163, 77, 32, 0.30)';
@@ -632,9 +1074,8 @@ export class PlateCanvasEngine {
       }
     }
 
-    // Highlighted plate badge & simplified anchor points
     if (isHighlighted && !isDraft) {
-      const b = getItemBounds(item, this.state.simplifyTolerance, this.state.curveMode);
+      const b = getItemBounds(item, this.state.sampleStep, this.state.curveMode);
       if (b) {
         const tl = this.psToCanvas({ x: b.minX, y: b.maxY });
         const br = this.psToCanvas({ x: b.maxX, y: b.minY });
@@ -650,7 +1091,6 @@ export class PlateCanvasEngine {
         );
         ctx.setLineDash([]);
 
-        // Draw subtle cubic Bézier control handles for selected curveto freehand strokes
         if (
           item.type === 'freehand' &&
           this.state.curveMode === 'curveto' &&
@@ -681,8 +1121,7 @@ export class PlateCanvasEngine {
           ctx.restore();
         }
 
-        // Draw simplified anchor points for freehand/line so user sees exact PS vertices
-        if (vertices.length <= 48) {
+        if (vertices.length <= 64) {
           ctx.fillStyle = '#ffffff';
           ctx.strokeStyle = '#a34d20';
           ctx.lineWidth = 1.5;
@@ -695,7 +1134,6 @@ export class PlateCanvasEngine {
           }
         }
 
-        // Plate number badge
         const tag = `#${String(index + 1).padStart(2, '0')}`;
         ctx.font = '700 10px "JetBrains Mono", Consolas, monospace';
         const bx = Math.max(2, Math.min(this.cssWidth - 34, tl.x - 4));
@@ -717,8 +1155,6 @@ export class PlateCanvasEngine {
     const wPt = this.state.widthPt;
     const hPt = this.state.heightPt;
     const rulerPad = 26;
-
-    // Choose readable major tick interval in pt
     const major = 100;
     const minor = 20;
 

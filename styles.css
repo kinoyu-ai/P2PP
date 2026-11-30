@@ -297,8 +297,8 @@ textarea {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 12px 8px;
-  gap: 11px;
+  padding: 10px 8px;
+  gap: 9px;
   overflow-y: auto;
   overflow-x: hidden;
 }
@@ -306,14 +306,14 @@ textarea {
 .tool-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   width: 100%;
   align-items: center;
 }
 
 .tool-btn {
   width: 58px;
-  height: 50px;
+  height: 46px;
   border-radius: 4px;
   border: 1px solid transparent;
   background: transparent;
@@ -322,8 +322,8 @@ textarea {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  font-size: 11.5px;
+  gap: 2px;
+  font-size: 11px;
   font-weight: 500;
   cursor: pointer;
   transition: background 150ms var(--ease-out), color 150ms var(--ease-out), border-color 150ms var(--ease-out);
@@ -483,19 +483,38 @@ textarea {
   min-height: 44px;
   background: var(--stone-100);
   border-bottom: 1px solid var(--stone-300);
-  padding: 6px 16px;
+  padding: 6px 14px;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 10px 14px;
+  gap: 8px 12px;
   font-size: 0.8rem;
   color: var(--ink-900);
+}
+
+.param-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.param-group-pen {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out);
+}
+
+.param-group-pen.is-active {
+  background: var(--stone-50);
+  border-color: var(--stone-200);
 }
 
 .param-item {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   flex-shrink: 0;
 }
 
@@ -508,7 +527,7 @@ textarea {
 
 /* Archival steel on resting range sliders so copperplate stays exclusive to active tools/origin/highlights */
 .param-item input[type="range"] {
-  width: 82px;
+  width: 74px;
   accent-color: var(--steel-600);
   cursor: pointer;
 }
@@ -519,7 +538,24 @@ textarea {
   font-size: 0.78rem;
   font-weight: 600;
   color: var(--ink-900);
-  min-width: 44px;
+  min-width: 40px;
+}
+
+.sample-count-badge {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--steel-700);
+  background: var(--steel-100);
+  border: 1px solid var(--stone-300);
+  border-radius: 3px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+.sample-count-badge.is-hidden {
+  display: none;
 }
 
 .param-divider {
@@ -815,6 +851,83 @@ textarea {
   color: var(--ink-900);
 }
 
+/* Contextual Floating Polyline Bar */
+.polyline-bar {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 15;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--slate-900);
+  color: var(--slate-text);
+  border: 1px solid var(--slate-600);
+  border-radius: 4px;
+  box-shadow: 0 8px 20px rgba(20, 33, 49, 0.24);
+  transition: opacity 150ms var(--ease-out), transform 150ms var(--ease-out);
+}
+
+.polyline-bar.is-hidden {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translate(-50%, 6px);
+}
+
+.polyline-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--slate-muted);
+  padding-right: 4px;
+  white-space: nowrap;
+}
+
+.poly-btn {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 3px;
+  border: 1px solid var(--slate-600);
+  background: var(--slate-800);
+  color: var(--slate-text);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+
+.poly-btn:hover:not(:disabled) {
+  background: var(--slate-700);
+  border-color: var(--slate-muted);
+}
+
+.poly-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.poly-btn-primary {
+  background: var(--copper-500);
+  border-color: var(--copper-500);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.poly-btn-primary:hover:not(:disabled) {
+  background: var(--copper-600);
+  border-color: var(--copper-600);
+}
+
+.poly-btn-quiet {
+  background: transparent;
+  color: var(--slate-muted);
+}
+
 /* =========================================================
    Right Live PostScript Inspector
    ========================================================= */
@@ -1088,7 +1201,7 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  font-size: 11.5px;
+  font-size: 12px;
   min-width: 0;
 }
 
@@ -1105,6 +1218,21 @@ textarea {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
   color: var(--slate-text);
+}
+
+.status-snap {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  font-weight: 600;
+  color: #f6e7dc;
+  background: var(--copper-500);
+  padding: 1px 7px;
+  border-radius: 3px;
+}
+
+.status-snap.is-hidden {
+  display: none;
 }
 
 .status-sep {
@@ -1328,8 +1456,8 @@ textarea {
 
   .tool-group {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
-    gap: 5px;
+    grid-template-columns: repeat(6, 1fr);
+    gap: 4px;
     width: 100%;
   }
 
@@ -1337,6 +1465,24 @@ textarea {
     width: 100%;
     height: 42px;
     font-size: 11px;
+  }
+
+  .param-group-pen {
+    padding: 0;
+    border: 0;
+    background: transparent !important;
+    gap: 6px 10px;
+  }
+
+  .polyline-bar {
+    bottom: 8px;
+    padding: 5px 8px;
+    gap: 4px;
+    max-width: calc(100% - 12px);
+  }
+
+  .poly-btn {
+    padding: 0 8px;
   }
 
   .ink-section {
@@ -1411,7 +1557,11 @@ textarea {
   }
 
   .status-toast {
-    bottom: 36px;
+    bottom: 162px;
+  }
+
+  .app-shell[data-mobile-tab="code"] .status-toast {
+    bottom: 38px;
   }
 }
 

@@ -1,6 +1,7 @@
 /**
  * P2PS application controller — state management, history (Undo/Redo),
- * live PostScript syntax highlighting & cross-highlighting, shortcuts, and file export.
+ * magnetic point snapping, continuous polylines, live freehand sampling control,
+ * syntax-tinted PostScript output, keyboard shortcuts, and file export.
  */
 
 import { PlateCanvasEngine } from './canvas-engine.js';
@@ -58,7 +59,6 @@ function highlightPsLine(line) {
     return `<span class="tok-cm">${escapeHtml(line)}</span>`;
   }
 
-  // Highlight token by token while preserving leading indentation
   const leading = line.match(/^\s*/)[0];
   const rest = line.slice(leading.length);
   const tokens = rest.split(/(\s+)/);
@@ -83,8 +83,8 @@ function highlightPsLine(line) {
 
 function cloneItems(items) {
   return items.map((item) =>
-    item.type === 'freehand'
-      ? { ...item, points: item.points.map((p) => ({ x: p.x, y: p.y })) }
+    item.type === 'freehand' || item.type === 'polyline'
+      ? { ...item, points: (item.points || []).map((p) => ({ x: p.x, y: p.y })) }
       : { ...item }
   );
 }
@@ -95,7 +95,7 @@ class P2PSApp {
       presetKey: 'plate43',
       widthPt: 640,
       heightPt: 480,
-      tool: 'pen', // 'pen' | 'line' | 'rect' | 'ellipse' | 'eraser'
+      tool: 'pen', // 'pen' | 'line' | 'polyline' | 'rect' | 'ellipse' | 'eraser'
       strokeColor: '#1b2a3d',
       fillColor: '#e7eef4',
       strokeEnabled: true,
@@ -104,7 +104,9 @@ class P2PSApp {
       lineCap: 1,
       lineJoin: 1,
       curveMode: 'curveto', // 'curveto' | 'lineto'
-      simplifyTolerance: 1.5,
+      sampleStep: 2,        // 0..40 pt freehand sampling interval
+      showSampleNodes: false,
+      snapEnabled: true,
       format: 'ps',         // 'ps' | 'eps'
       integerOutput: false,
       includeComments: true,
@@ -115,7 +117,7 @@ class P2PSApp {
       hoveredId: null,
       lastCompile: null,
       hintDismissed: false,
-      mobileTab: 'canvas', // 'canvas' | 'code'
+      mobileTab: 'canvas',  // 'canvas' | 'code'
     };
 
     this.undoStack = [];
@@ -169,12 +171,23 @@ class P2PSApp {
       widthSlider: $('lineWidthSlider'),
       widthLabel: $('lineWidthLabel'),
       widthReadout: $('lineWidthReadout'),
+      penSamplingGroup: $('penSamplingGroup'),
       curveBtns: Array.from(document.querySelectorAll('[data-curve]')),
-      simplifySlider: $('simplifySlider'),
-      simplifyReadout: $('simplifyReadout'),
+      sampleSlider: $('sampleSlider'),
+      sampleReadout: $('sampleReadout'),
+      sampleCountBadge: $('sampleCountBadge'),
       capSelect: $('lineCapSelect'),
+      snapToggle: $('snapToggle'),
       gridToggle: $('gridToggle'),
       bboxToggle: $('bboxToggle'),
+
+      // Floating polyline bar
+      polylineBar: $('polylineBar'),
+      polylineCount: $('polylineCount'),
+      polyCommitBtn: $('polyCommitBtn'),
+      polyCloseBtn: $('polyCloseBtn'),
+      polyUndoBtn: $('polyUndoBtn'),
+      polyCancelBtn: $('polyCancelBtn'),
 
       // Inspector
       formatBtns: Array.from(document.querySelectorAll('[data-format]')),
@@ -185,6 +198,7 @@ class P2PSApp {
 
       // Status bar
       statusCursor: $('statusCursor'),
+      statusSnap: $('statusSnap'),
       statusBbox: $('statusBbox'),
       statusStats: $('statusStats'),
       statusToast: $('statusToast'),
@@ -204,7 +218,8 @@ class P2PSApp {
       plateFrameEl: this.el.plateFrame,
       callbacks: {
         onCanvasInteract: () => this._dismissEmptyHint(),
-        onCursorMove: (pt) => this._updateCursorReadout(pt),
+        onCursorMove: (pt, snap) => this._updateCursorReadout(pt, snap),
+        onPolylineStateChange: (poly) => this._syncPolylineBar(poly),
         onDraftChange: (draft) => {
           this.draftItem = draft;
           this._renderPostScript(true);
@@ -241,6 +256,26 @@ class P2PSApp {
     });
   }
 
+  _finalizeActivePolylineIfAny() {
+    if (!this.engine || !this.engine.hasActivePolyline()) return;
+    if (this.engine.getActivePolylineCount() >= 2) {
+      this.engine.commitPolyline(false);
+    } else {
+      this.engine.cancelPolyline();
+    }
+  }
+
+  _syncPolylineBar(poly) {
+    if (!this.el.polylineBar) return;
+    const count = poly?.points?.length || 0;
+    const visible = count > 0;
+    this.el.polylineBar.classList.toggle('is-hidden', !visible);
+    if (!visible) return;
+    this.el.polylineCount.textContent = `頂点 ${count}`;
+    this.el.polyCommitBtn.disabled = count < 2;
+    this.el.polyCloseBtn.disabled = count < 3;
+  }
+
   _pushUndo() {
     this.undoStack.push(cloneItems(this.state.items));
     if (this.undoStack.length > MAX_HISTORY) {
@@ -250,8 +285,13 @@ class P2PSApp {
   }
 
   undo() {
+    if (this.engine?.hasActivePolyline()) {
+      this.engine.undoPolylineVertex();
+      return;
+    }
     if (this.undoStack.length === 0) return;
     this._clearToast();
+    this.engine?.clearSnap();
     this.redoStack.push(cloneItems(this.state.items));
     this.state.items = this.undoStack.pop();
     this.state.selectedId = null;
@@ -261,8 +301,10 @@ class P2PSApp {
   }
 
   redo() {
+    this._finalizeActivePolylineIfAny();
     if (this.redoStack.length === 0) return;
     this._clearToast();
+    this.engine?.clearSnap();
     this.undoStack.push(cloneItems(this.state.items));
     this.state.items = this.redoStack.pop();
     this.state.selectedId = null;
@@ -284,6 +326,8 @@ class P2PSApp {
   }
 
   clearAll() {
+    this.engine?.cancelPolyline();
+    this.engine?.clearSnap();
     if (this.state.items.length === 0) return;
     this._pushUndo();
     this.state.items = [];
@@ -297,6 +341,8 @@ class P2PSApp {
   }
 
   loadSample(sampleId) {
+    this.engine?.cancelPolyline();
+    this.engine?.clearSnap();
     const sample = SAMPLE_PLATES.find((s) => s.id === sampleId) || SAMPLE_PLATES[0];
     if (!sample) return;
     this._pushUndo();
@@ -354,6 +400,7 @@ class P2PSApp {
   }
 
   async _copyCode() {
+    this._finalizeActivePolylineIfAny();
     const compiled = this.state.lastCompile;
     if (!compiled) return;
     try {
@@ -361,7 +408,6 @@ class P2PSApp {
       this._showToast('PostScript コードをコピーしました');
       this._flashButtonText(this.el.copyBtn, 'コピー済み');
     } catch {
-      // Fallback for restricted clipboard contexts
       const ta = document.createElement('textarea');
       ta.value = compiled.plainText;
       ta.style.position = 'fixed';
@@ -391,12 +437,13 @@ class P2PSApp {
   }
 
   _downloadFile(format) {
+    this._finalizeActivePolylineIfAny();
     const compiled = compilePostScript(this.state.items, {
       widthPt: this.state.widthPt,
       heightPt: this.state.heightPt,
       format,
       curveMode: this.state.curveMode,
-      simplifyTolerance: this.state.simplifyTolerance,
+      sampleStep: this.state.sampleStep,
       precision: this.state.integerOutput ? 0 : 1,
       includeComments: this.state.includeComments,
       lineCap: this.state.lineCap,
@@ -417,11 +464,11 @@ class P2PSApp {
   }
 
   _bindUi() {
-    // Paper preset
     this.el.paperSelect.addEventListener('change', (e) => {
       const key = e.target.value;
       const preset = PAPER_PRESETS[key];
       if (!preset) return;
+      this._finalizeActivePolylineIfAny();
       this.state.presetKey = key;
       this.state.widthPt = preset.widthPt;
       this.state.heightPt = preset.heightPt;
@@ -429,7 +476,6 @@ class P2PSApp {
       this._syncAll();
     });
 
-    // Sample loader dropdown
     this.el.sampleSelect.addEventListener('change', (e) => {
       const val = e.target.value;
       if (!val) return;
@@ -440,16 +486,10 @@ class P2PSApp {
     this.el.emptySampleBtn?.addEventListener('click', () => {
       this.loadSample(SAMPLE_PLATES[0].id);
     });
+    this.el.emptyCloseBtn?.addEventListener('click', () => this._dismissEmptyHint());
+    this.el.emptyDismissBtn?.addEventListener('click', () => this._dismissEmptyHint());
 
-    this.el.emptyCloseBtn?.addEventListener('click', () => {
-      this._dismissEmptyHint();
-    });
-
-    this.el.emptyDismissBtn?.addEventListener('click', () => {
-      this._dismissEmptyHint();
-    });
-
-    // Undo / Redo / Clear / Copy / Export
+    // Header actions
     this.el.undoBtn.addEventListener('click', () => this.undo());
     this.el.redoBtn.addEventListener('click', () => this.redo());
     this.el.clearBtn.addEventListener('click', () => this._armOrExecuteClear());
@@ -459,11 +499,7 @@ class P2PSApp {
 
     // Tools
     this.el.toolBtns.forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.state.tool = btn.dataset.tool;
-        this._syncControls();
-        this.engine.setState(this.state);
-      });
+      btn.addEventListener('click', () => this._setTool(btn.dataset.tool));
     });
 
     // Swatches
@@ -517,12 +553,33 @@ class P2PSApp {
       });
     });
 
-    // Simplify slider (non-destructively updates canvas & PostScript live!)
-    this.el.simplifySlider.addEventListener('input', (e) => {
-      this.state.simplifyTolerance = parseFloat(e.target.value);
+    // Freehand sampling interval slider (shows surviving sample nodes live while adjusting!)
+    const showNodes = () => {
+      if (!this.state.showSampleNodes) {
+        this.state.showSampleNodes = true;
+        this.engine.render();
+      }
+    };
+    const hideNodes = () => {
+      if (this.state.showSampleNodes) {
+        this.state.showSampleNodes = false;
+        this.engine.render();
+      }
+    };
+    this.el.sampleSlider.addEventListener('pointerdown', showNodes);
+    this.el.sampleSlider.addEventListener('focus', showNodes);
+    this.el.sampleSlider.addEventListener('pointerup', hideNodes);
+    this.el.sampleSlider.addEventListener('blur', hideNodes);
+    this.el.sampleSlider.addEventListener('input', (e) => {
+      this.state.sampleStep = parseInt(e.target.value, 10);
+      this.state.showSampleNodes = true;
       this._syncAll();
     });
-    this.el.simplifySlider.addEventListener('change', () => this._saveDraft());
+    this.el.sampleSlider.addEventListener('change', () => {
+      this.state.showSampleNodes = false;
+      this._saveDraft();
+      this.engine.render();
+    });
 
     // Line cap
     this.el.capSelect.addEventListener('change', (e) => {
@@ -533,7 +590,19 @@ class P2PSApp {
       this._syncAll();
     });
 
-    // Grid & BBox toggles
+    // Snap / Grid / BBox toggles
+    this.el.snapToggle.addEventListener('click', () => {
+      this.state.snapEnabled = !this.state.snapEnabled;
+      this._saveDraft();
+      this._syncControls();
+      this.engine.setState(this.state);
+      this._showToast(
+        this.state.snapEnabled
+          ? '点スナップ ON（既存の端点・角へ自動吸着）'
+          : '点スナップ OFF'
+      );
+    });
+
     this.el.gridToggle.addEventListener('click', () => {
       this.state.showGrid = !this.state.showGrid;
       this._syncControls();
@@ -545,6 +614,12 @@ class P2PSApp {
       this._syncControls();
       this.engine.setState(this.state);
     });
+
+    // Floating polyline bar controls
+    this.el.polyCommitBtn?.addEventListener('click', () => this.engine.commitPolyline(false));
+    this.el.polyCloseBtn?.addEventListener('click', () => this.engine.commitPolyline(true));
+    this.el.polyUndoBtn?.addEventListener('click', () => this.engine.undoPolylineVertex());
+    this.el.polyCancelBtn?.addEventListener('click', () => this.engine.cancelPolyline());
 
     // PostScript format (.ps / .eps)
     this.el.formatBtns.forEach((btn) => {
@@ -606,12 +681,23 @@ class P2PSApp {
       if (mod) return;
 
       const key = e.key.toLowerCase();
+      if (key === 'enter' && this.engine.hasActivePolyline()) {
+        e.preventDefault();
+        this.engine.commitPolyline(false);
+        return;
+      }
       if (key === 'p') this._setTool('pen');
       else if (key === 'l') this._setTool('line');
+      else if (key === 'k') this._setTool('polyline');
       else if (key === 'r') this._setTool('rect');
       else if (key === 'o') this._setTool('ellipse');
       else if (key === 'e') this._setTool('eraser');
-      else if (key === 'g') {
+      else if (key === 's') {
+        this.state.snapEnabled = !this.state.snapEnabled;
+        this._saveDraft();
+        this._syncControls();
+        this.engine.setState(this.state);
+      } else if (key === 'g') {
         this.state.showGrid = !this.state.showGrid;
         this._syncControls();
         this.engine.setState(this.state);
@@ -623,10 +709,17 @@ class P2PSApp {
         this.state.lineWidth = Math.min(24, Math.round((this.state.lineWidth + 0.5) * 10) / 10);
         this._syncControls();
         this.engine.setState(this.state);
+      } else if (key === 'backspace' && this.engine.hasActivePolyline()) {
+        e.preventDefault();
+        this.engine.undoPolylineVertex();
       } else if ((key === 'delete' || key === 'backspace') && this.state.selectedId) {
         e.preventDefault();
         this.deleteItemById(this.state.selectedId);
       } else if (key === 'escape') {
+        if (this.engine.hasActivePolyline()) {
+          this.engine.cancelPolyline();
+          return;
+        }
         this._dismissEmptyHint();
         this.state.selectedId = null;
         this.state.hoveredId = null;
@@ -638,19 +731,32 @@ class P2PSApp {
   }
 
   _setTool(tool) {
+    if (this.state.tool !== tool) {
+      this._finalizeActivePolylineIfAny();
+      this.engine?.clearSnap();
+    }
     this.state.tool = tool;
     this._syncControls();
     this.engine.setState(this.state);
   }
 
-  _updateCursorReadout(pt) {
-    if (!this.el.statusCursor) return;
-    if (!pt) {
-      this.el.statusCursor.textContent = 'X — pt  Y — pt';
-      return;
+  _updateCursorReadout(pt, snap = null) {
+    if (this.el.statusCursor) {
+      if (!pt) {
+        this.el.statusCursor.textContent = 'X — pt  Y — pt';
+      } else {
+        const digits = this.state.integerOutput ? 0 : 1;
+        this.el.statusCursor.textContent = `X ${pt.x.toFixed(digits)} pt  Y ${pt.y.toFixed(digits)} pt`;
+      }
     }
-    const digits = this.state.integerOutput ? 0 : 1;
-    this.el.statusCursor.textContent = `X ${pt.x.toFixed(digits)} pt  Y ${pt.y.toFixed(digits)} pt`;
+    if (this.el.statusSnap) {
+      if (snap) {
+        this.el.statusSnap.textContent = `吸着: ${snap.label}`;
+        this.el.statusSnap.classList.remove('is-hidden');
+      } else {
+        this.el.statusSnap.classList.add('is-hidden');
+      }
+    }
   }
 
   _updateEmptyState() {
@@ -659,18 +765,15 @@ class P2PSApp {
   }
 
   _syncControls() {
-    // Paper preset
     this.el.paperSelect.value = this.state.presetKey;
 
-    // Undo / Redo / Clear availability
-    this.el.undoBtn.disabled = this.undoStack.length === 0;
+    this.el.undoBtn.disabled = this.undoStack.length === 0 && !this.engine?.hasActivePolyline();
     this.el.redoBtn.disabled = this.redoStack.length === 0;
     this.el.clearBtn.disabled = this.state.items.length === 0;
     if (this.state.items.length === 0 && this.clearConfirmArmed) {
       this._disarmClear();
     }
 
-    // Active tool button + canvas cursor class
     this.el.toolBtns.forEach((btn) => {
       const active = btn.dataset.tool === this.state.tool;
       btn.classList.toggle('is-active', active);
@@ -678,7 +781,6 @@ class P2PSApp {
     });
     this.el.canvas.dataset.tool = this.state.tool;
 
-    // Swatches
     const curColor = this.state.strokeColor.toLowerCase();
     this.el.swatchBtns.forEach((btn) => {
       const active = btn.dataset.swatch.toLowerCase() === curColor;
@@ -687,14 +789,15 @@ class P2PSApp {
     });
     this.el.customStrokeColor.value = this.state.strokeColor;
 
-    // Shape fill controls visibility / prominence
-    const isShape = this.state.tool === 'rect' || this.state.tool === 'ellipse';
-    this.el.fillControls.classList.toggle('is-relevant', isShape);
+    const isFillable =
+      this.state.tool === 'rect' ||
+      this.state.tool === 'ellipse' ||
+      this.state.tool === 'polyline';
+    this.el.fillControls.classList.toggle('is-relevant', isFillable);
     this.el.fillToggleBtn.classList.toggle('is-active', this.state.fillEnabled);
     this.el.fillToggleBtn.setAttribute('aria-pressed', String(this.state.fillEnabled));
     this.el.customFillColor.value = this.state.fillColor;
 
-    // Width slider & readout
     this.el.widthSlider.value = String(this.state.lineWidth);
     if (this.state.tool === 'eraser') {
       const r = Math.max(7, this.state.lineWidth * 2.2 + 5);
@@ -705,44 +808,41 @@ class P2PSApp {
       this.el.widthReadout.textContent = `${this.state.lineWidth.toFixed(1)} pt`;
     }
 
-    // Curve mode
+    // Highlight freehand sampling controls cleanly when Pen tool is active
+    this.el.penSamplingGroup?.classList.toggle('is-active', this.state.tool === 'pen');
+
     this.el.curveBtns.forEach((btn) => {
       const active = btn.dataset.curve === this.state.curveMode;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
 
-    // Simplify readout
-    this.el.simplifySlider.value = String(this.state.simplifyTolerance);
-    this.el.simplifyReadout.textContent = `${this.state.simplifyTolerance.toFixed(1)} pt`;
+    this.el.sampleSlider.value = String(this.state.sampleStep);
+    this.el.sampleReadout.textContent = this.state.sampleStep === 0 ? '密' : `${this.state.sampleStep} pt`;
 
-    // Line cap
     this.el.capSelect.value = String(this.state.lineCap);
 
-    // Grid & BBox toggles
+    this.el.snapToggle.classList.toggle('is-active', this.state.snapEnabled);
+    this.el.snapToggle.setAttribute('aria-pressed', String(this.state.snapEnabled));
     this.el.gridToggle.classList.toggle('is-active', this.state.showGrid);
     this.el.gridToggle.setAttribute('aria-pressed', String(this.state.showGrid));
     this.el.bboxToggle.classList.toggle('is-active', this.state.showBBox);
     this.el.bboxToggle.setAttribute('aria-pressed', String(this.state.showBBox));
 
-    // Format (.ps / .eps)
     this.el.formatBtns.forEach((btn) => {
       const active = btn.dataset.format === this.state.format;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
 
-    // Integer output toggle
     if (this.el.integerToggle) {
       this.el.integerToggle.classList.toggle('is-active', this.state.integerOutput);
       this.el.integerToggle.setAttribute('aria-pressed', String(this.state.integerOutput));
     }
 
-    // Comments toggle
     this.el.commentsToggle.classList.toggle('is-active', this.state.includeComments);
     this.el.commentsToggle.setAttribute('aria-pressed', String(this.state.includeComments));
 
-    // Mobile badge
     if (this.el.mobileCodeBadge) {
       this.el.mobileCodeBadge.textContent = String(this.state.items.length);
     }
@@ -759,7 +859,7 @@ class P2PSApp {
       heightPt: this.state.heightPt,
       format: this.state.format,
       curveMode: this.state.curveMode,
-      simplifyTolerance: this.state.simplifyTolerance,
+      sampleStep: this.state.sampleStep,
       precision: this.state.integerOutput ? 0 : 1,
       includeComments: this.state.includeComments,
       lineCap: this.state.lineCap,
@@ -767,7 +867,15 @@ class P2PSApp {
     });
     this.state.lastCompile = compiled;
 
-    // Render Plate Ledger (#01 .. #N) for committed items
+    // Live freehand sample count pill beside sampling slider
+    if (this.el.sampleCountBadge) {
+      const n = compiled.stats.freehandSampleCount;
+      this.el.sampleCountBadge.classList.toggle('is-hidden', n === 0);
+      if (n > 0) {
+        this.el.sampleCountBadge.textContent = `${n}点`;
+      }
+    }
+
     if (this.state.items.length === 0) {
       this.el.ledgerEl.innerHTML =
         '<span class="ledger-empty">プレート待機中 — キャンバスに描くと #01 から自動登録されます</span>';
@@ -823,7 +931,6 @@ class P2PSApp {
       this.el.ledgerEl.appendChild(frag);
     }
 
-    // Render interactive PostScript code blocks
     const codeFrag = document.createDocumentFragment();
 
     const headerEl = document.createElement('div');
@@ -881,7 +988,6 @@ class P2PSApp {
     this.el.codePre.innerHTML = '';
     this.el.codePre.appendChild(codeFrag);
 
-    // Status bar metrics
     const bb = compiled.bbox;
     this.el.statusBbox.textContent = `BBox ${bb.llx} ${bb.lly} ${bb.urx} ${bb.ury}`;
     const formatTag = this.state.format === 'eps' ? 'EPSF-3.0' : 'PS-3.0';
@@ -920,7 +1026,8 @@ class P2PSApp {
       const payload = {
         presetKey: this.state.presetKey,
         curveMode: this.state.curveMode,
-        simplifyTolerance: this.state.simplifyTolerance,
+        sampleStep: this.state.sampleStep,
+        snapEnabled: this.state.snapEnabled,
         format: this.state.format,
         integerOutput: this.state.integerOutput,
         includeComments: this.state.includeComments,
@@ -947,8 +1054,13 @@ class P2PSApp {
       if (saved.curveMode === 'curveto' || saved.curveMode === 'lineto') {
         this.state.curveMode = saved.curveMode;
       }
-      if (typeof saved.simplifyTolerance === 'number') {
-        this.state.simplifyTolerance = Math.max(0.5, Math.min(6, saved.simplifyTolerance));
+      if (typeof saved.sampleStep === 'number') {
+        this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.sampleStep)));
+      } else if (typeof saved.simplifyTolerance === 'number') {
+        this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.simplifyTolerance)));
+      }
+      if (typeof saved.snapEnabled === 'boolean') {
+        this.state.snapEnabled = saved.snapEnabled;
       }
       if (saved.format === 'ps' || saved.format === 'eps') {
         this.state.format = saved.format;

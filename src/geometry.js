@@ -1,7 +1,6 @@
 /**
- * Geometry & vector simplification utilities for P2PS.
- * All coordinates are in PostScript page space (points, bottom-left origin)
- * or canvas space consistently — pure 2D math functions.
+ * Geometry, freehand resampling/simplification, and magnetic snap utilities for P2PS.
+ * All coordinates are in PostScript page space (points, bottom-left origin).
  */
 
 export function distSq(a, b) {
@@ -76,9 +75,64 @@ export function dedupePoints(points, minDist = 0.25) {
 }
 
 /**
+ * Non-destructive freehand sampling decimation + simplification.
+ * sampleStepPt (0..40):
+ *   0  -> keep near-raw captured points (only 0.25pt dedupe)
+ *   >0 -> arc-length thinning (preserving sharp corners and exact start/end)
+ *         followed by proportional RDP pruning so users can smoothly dial down
+ *         PostScript point count without drifting snapped endpoints.
+ */
+export function processFreehandPoints(points, sampleStepPt = 2) {
+  const raw = dedupePoints(points, 0.25);
+  if (raw.length <= 2 || sampleStepPt <= 0) {
+    return raw;
+  }
+
+  const thinned = [raw[0]];
+  let accum = 0;
+
+  for (let i = 1; i < raw.length - 1; i++) {
+    const prev = raw[i - 1];
+    const curr = raw[i];
+    const next = raw[i + 1];
+    accum += dist(prev, curr);
+
+    // Detect sharp direction change (> ~58 deg) so corners stay crisp
+    let isCorner = false;
+    const v1x = curr.x - prev.x;
+    const v1y = curr.y - prev.y;
+    const v2x = next.x - curr.x;
+    const v2y = next.y - curr.y;
+    const l1 = Math.hypot(v1x, v1y);
+    const l2 = Math.hypot(v2x, v2y);
+    if (l1 > 0.5 && l2 > 0.5) {
+      const cos = (v1x * v2x + v1y * v2y) / (l1 * l2);
+      if (cos < 0.53 && dist(curr, thinned[thinned.length - 1]) >= Math.max(2, sampleStepPt * 0.35)) {
+        isCorner = true;
+      }
+    }
+
+    if (accum >= sampleStepPt || isCorner) {
+      thinned.push(curr);
+      accum = 0;
+    }
+  }
+
+  const endPt = raw[raw.length - 1];
+  // Avoid placing a redundant penultimate point right next to exact snapped endPt
+  if (thinned.length > 1 && dist(thinned[thinned.length - 1], endPt) < sampleStepPt * 0.45) {
+    thinned[thinned.length - 1] = endPt;
+  } else {
+    thinned.push(endPt);
+  }
+
+  const rdpEpsilon = sampleStepPt <= 2 ? sampleStepPt * 0.75 : Math.min(12, sampleStepPt * 0.42);
+  return simplifyRDP(thinned, rdpEpsilon);
+}
+
+/**
  * Convert an ordered array of points into smooth cubic Bézier segments
- * using centripetal/uniform Catmull-Rom to cubic Bézier conversion.
- * Returns array of { cp1: {x,y}, cp2: {x,y}, end: {x,y} } starting from points[0].
+ * using Catmull-Rom to cubic Bézier conversion.
  */
 export function pointsToCubicBeziers(points, tension = 1) {
   if (!points || points.length < 2) return [];
@@ -119,7 +173,7 @@ export function pointsToCubicBeziers(points, tension = 1) {
 }
 
 /**
- * Snap an end point relative to a start point to 45-degree increments (for Shift+Line).
+ * Snap an end point relative to a start point to 45-degree increments (for Shift+Line / Shift+Polyline).
  */
 export function snapAngle45(start, end) {
   const dx = end.x - start.x;
@@ -147,16 +201,102 @@ export function constrainSquare(start, end) {
 }
 
 /**
- * Compute bounding box of a single drawable object in page coordinates (pt, bottom-left origin).
- * Accounts for stroke half-width.
+ * Collect connectable snap targets from committed items (and optional active polyline start).
+ * Lower priority number wins ties (1 = endpoint/corner/vertex, 2 = midpoint/quadrant/center).
  */
-export function getItemBounds(item, simplifyTolerance = 1.5, curveMode = 'curveto') {
+export function collectSnapTargets(items, sampleStepPt = 2) {
+  const targets = [];
+
+  for (const item of items) {
+    if (item.type === 'line') {
+      targets.push({ x: item.x1, y: item.y1, kind: 'endpoint', label: '端点', priority: 1 });
+      targets.push({ x: item.x2, y: item.y2, kind: 'endpoint', label: '端点', priority: 1 });
+      targets.push({
+        x: (item.x1 + item.x2) / 2,
+        y: (item.y1 + item.y2) / 2,
+        kind: 'midpoint',
+        label: '中点',
+        priority: 2,
+      });
+    } else if (item.type === 'polyline') {
+      const pts = item.points || [];
+      pts.forEach((p, idx) => {
+        const isEnd = !item.closed && (idx === 0 || idx === pts.length - 1);
+        targets.push({
+          x: p.x,
+          y: p.y,
+          kind: isEnd ? 'endpoint' : 'vertex',
+          label: isEnd ? '端点' : '頂点',
+          priority: 1,
+        });
+      });
+    } else if (item.type === 'freehand') {
+      const pts = processFreehandPoints(item.points, sampleStepPt);
+      if (pts.length > 0) {
+        targets.push({ x: pts[0].x, y: pts[0].y, kind: 'endpoint', label: '端点', priority: 1 });
+        if (pts.length > 1) {
+          const last = pts[pts.length - 1];
+          targets.push({ x: last.x, y: last.y, kind: 'endpoint', label: '端点', priority: 1 });
+        }
+        // Intermediate vertices at slightly lower priority so endpoints take precedence
+        for (let i = 1; i < pts.length - 1; i++) {
+          targets.push({ x: pts[i].x, y: pts[i].y, kind: 'vertex', label: '制御点', priority: 2 });
+        }
+      }
+    } else if (item.type === 'rect') {
+      const x1 = Math.min(item.x, item.x + item.w);
+      const x2 = Math.max(item.x, item.x + item.w);
+      const y1 = Math.min(item.y, item.y + item.h);
+      const y2 = Math.max(item.y, item.y + item.h);
+      targets.push({ x: x1, y: y1, kind: 'corner', label: '角', priority: 1 });
+      targets.push({ x: x2, y: y1, kind: 'corner', label: '角', priority: 1 });
+      targets.push({ x: x2, y: y2, kind: 'corner', label: '角', priority: 1 });
+      targets.push({ x: x1, y: y2, kind: 'corner', label: '角', priority: 1 });
+      targets.push({ x: (x1 + x2) / 2, y: (y1 + y2) / 2, kind: 'center', label: '中心', priority: 2 });
+    } else if (item.type === 'ellipse') {
+      const rx = Math.abs(item.rx);
+      const ry = Math.abs(item.ry);
+      targets.push({ x: item.cx, y: item.cy + ry, kind: 'quadrant', label: '四分点', priority: 1 });
+      targets.push({ x: item.cx + rx, y: item.cy, kind: 'quadrant', label: '四分点', priority: 1 });
+      targets.push({ x: item.cx, y: item.cy - ry, kind: 'quadrant', label: '四分点', priority: 1 });
+      targets.push({ x: item.cx - rx, y: item.cy, kind: 'quadrant', label: '四分点', priority: 1 });
+      targets.push({ x: item.cx, y: item.cy, kind: 'center', label: '中心', priority: 2 });
+    }
+  }
+
+  return targets;
+}
+
+/**
+ * Find the best magnetic snap target within snapRadiusPt.
+ * Endpoints/corners (priority 1) beat midpoints/centers (priority 2) within a small bias.
+ */
+export function findSnapTarget(pt, targets, snapRadiusPt) {
+  if (!pt || !targets || targets.length === 0 || snapRadiusPt <= 0) return null;
+  let best = null;
+  let bestScore = Infinity;
+
+  for (const t of targets) {
+    const d = dist(pt, t);
+    if (d > snapRadiusPt) continue;
+    const score = d + (t.priority - 1) * (snapRadiusPt * 0.35);
+    if (score < bestScore) {
+      bestScore = score;
+      best = t;
+    }
+  }
+  return best;
+}
+
+/**
+ * Compute bounding box of a single drawable object in page coordinates (pt, bottom-left origin).
+ */
+export function getItemBounds(item, sampleStepPt = 2, curveMode = 'curveto') {
   const pad = item.strokeEnabled !== false ? (item.lineWidth || 1) * 0.65 : 0;
 
   if (item.type === 'freehand') {
-    const raw = dedupePoints(item.points);
-    if (raw.length === 0) return null;
-    const pts = simplifyRDP(raw, simplifyTolerance);
+    const pts = processFreehandPoints(item.points, sampleStepPt);
+    if (pts.length === 0) return null;
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -177,6 +317,27 @@ export function getItemBounds(item, simplifyTolerance = 1.5, curveMode = 'curvet
         expand(s.cp2);
         expand(s.end);
       }
+    }
+    return {
+      minX: minX - pad,
+      minY: minY - pad,
+      maxX: maxX + pad,
+      maxY: maxY + pad,
+    };
+  }
+
+  if (item.type === 'polyline') {
+    const pts = item.points || [];
+    if (pts.length === 0) return null;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const p of pts) {
+      if (p.x < minX) minX = p.x;
+      if (p.y < minY) minY = p.y;
+      if (p.x > maxX) maxX = p.x;
+      if (p.y > maxY) maxY = p.y;
     }
     return {
       minX: minX - pad,
@@ -221,7 +382,25 @@ export function getItemBounds(item, simplifyTolerance = 1.5, curveMode = 'curvet
 }
 
 /**
- * Check if a point (in pt) hits a non-freehand geometric item within eraserRadius.
+ * Ray-casting point-in-polygon check for filled closed polylines.
+ */
+function pointInPolygon(pt, polygon) {
+  let inside = false;
+  for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+    const xi = polygon[i].x;
+    const yi = polygon[i].y;
+    const xj = polygon[j].x;
+    const yj = polygon[j].y;
+    const intersect =
+      yi > pt.y !== yj > pt.y &&
+      pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi || 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+/**
+ * Check if a point (in pt) hits a geometric item within eraserRadius.
  */
 export function hitTestShape(item, pt, eraserRadius) {
   const halfStroke = item.strokeEnabled !== false ? (item.lineWidth || 1) * 0.5 : 0;
@@ -229,6 +408,21 @@ export function hitTestShape(item, pt, eraserRadius) {
 
   if (item.type === 'line') {
     return pointToSegmentDistance(pt, { x: item.x1, y: item.y1 }, { x: item.x2, y: item.y2 }) <= tol;
+  }
+
+  if (item.type === 'polyline') {
+    const pts = item.points || [];
+    if (pts.length < 2) return false;
+    if (item.closed && item.fillEnabled && pointInPolygon(pt, pts)) {
+      return true;
+    }
+    const segCount = item.closed ? pts.length : pts.length - 1;
+    for (let i = 0; i < segCount; i++) {
+      if (pointToSegmentDistance(pt, pts[i], pts[(i + 1) % pts.length]) <= tol) {
+        return true;
+      }
+    }
+    return false;
   }
 
   if (item.type === 'rect') {
@@ -267,7 +461,6 @@ export function hitTestShape(item, pt, eraserRadius) {
       return nx * nx + ny * ny <= 1;
     }
 
-    // Approximate distance to ellipse boundary
     const nx = dx / rx;
     const ny = dy / ry;
     const r = Math.hypot(nx, ny);
@@ -281,9 +474,6 @@ export function hitTestShape(item, pt, eraserRadius) {
 
 /**
  * Carve a circular eraser brush out of a freehand stroke.
- * Returns { modified: boolean, segments: Array<Array<{x,y}>> }.
- * Splits a freehand stroke cleanly into surviving sub-paths so PostScript
- * stays 100% pure vector geometry with no white-mask overpainting.
  */
 export function eraseFromFreehand(points, eraserPt, radius) {
   if (!points || points.length === 0) {
@@ -293,7 +483,6 @@ export function eraseFromFreehand(points, eraserPt, radius) {
   const rSq = radius * radius;
   let touched = false;
 
-  // Quick single-dot stroke check
   if (points.length === 1) {
     if (distSq(points[0], eraserPt) <= rSq) {
       return { modified: true, segments: [] };
@@ -301,7 +490,6 @@ export function eraseFromFreehand(points, eraserPt, radius) {
     return { modified: false, segments: [points] };
   }
 
-  // First check if any segment passes within radius
   for (let i = 0; i < points.length - 1; i++) {
     if (pointToSegmentDistance(eraserPt, points[i], points[i + 1]) <= radius) {
       touched = true;
@@ -312,7 +500,6 @@ export function eraseFromFreehand(points, eraserPt, radius) {
     return { modified: false, segments: [points] };
   }
 
-  // Subdivide any long segments that cross the eraser circle so fast strokes carve cleanly
   const dense = [points[0]];
   const step = Math.max(2, radius * 0.4);
   for (let i = 1; i < points.length; i++) {

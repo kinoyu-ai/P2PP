@@ -5,7 +5,7 @@
  *   origin (0, 0) at bottom-left, X right, Y up, measured in PostScript points (1/72 in).
  */
 
-import { dedupePoints, simplifyRDP, pointsToCubicBeziers, getItemBounds } from './geometry.js';
+import { processFreehandPoints, pointsToCubicBeziers, getItemBounds } from './geometry.js';
 
 export function hexToRgbNormalized(hex) {
   const clean = (hex || '#18191c').replace('#', '').trim();
@@ -32,13 +32,13 @@ function fmt(num, precision = 1) {
   const factor = Math.pow(10, precision);
   const rounded = Math.round(num * factor) / factor;
   const fixed = rounded.toFixed(precision);
-  // Trim trailing .0 when clean integer
   return fixed.replace(/\.0+$/, '').replace(/(\.\d*?[1-9])0+$/, '$1').replace(/^-0$/, '0');
 }
 
 const TOOL_LABELS_JA = {
-  freehand: 'フリーハンド',
+  freehand: '曲線',
   line: '直線',
+  polyline: '連続線',
   rect: '矩形',
   ellipse: '楕円',
 };
@@ -46,13 +46,17 @@ const TOOL_LABELS_JA = {
 const TOOL_LABELS_PS = {
   freehand: 'Freehand',
   line: 'Line',
+  polyline: 'Polyline',
   rect: 'Rectangle',
   ellipse: 'Ellipse',
 };
 
-export function getItemSummaryLabel(item, index) {
+export function getItemSummaryLabel(item, index, pointCount = null) {
   const num = String(index + 1).padStart(2, '0');
-  const label = TOOL_LABELS_JA[item.type] || item.type;
+  const label = item.type === 'polyline' && item.closed ? '多角形' : (TOOL_LABELS_JA[item.type] || item.type);
+  if (pointCount !== null && (item.type === 'freehand' || item.type === 'polyline')) {
+    return `#${num} ${label} · ${pointCount}点`;
+  }
   return `#${num} ${label}`;
 }
 
@@ -65,21 +69,20 @@ export function compilePostScript(items, options) {
     heightPt = 480,
     format = 'ps',         // 'ps' | 'eps'
     curveMode = 'curveto', // 'curveto' | 'lineto'
-    simplifyTolerance = 1.5,
+    sampleStep = 2,
     precision = 1,
     includeComments = true,
     lineCap = 1,           // 0=butt, 1=round, 2=square
     lineJoin = 1,          // 0=miter, 1=round, 2=bevel
   } = options;
 
-  // Compute aggregate bounding box from visible items
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
 
   for (const item of items) {
-    const b = getItemBounds(item, simplifyTolerance, curveMode);
+    const b = getItemBounds(item, sampleStep, curveMode);
     if (!b) continue;
     if (b.minX < minX) minX = b.minX;
     if (b.minY < minY) minY = b.minY;
@@ -145,29 +148,35 @@ export function compilePostScript(items, options) {
   headerLines.push(`${lineCap} setlinecap ${lineJoin} setlinejoin`);
 
   let operatorCount = format === 'ps' ? 3 : 2;
+  let freehandSampleCount = 0;
+  let freehandRawCount = 0;
   const itemBlocks = [];
 
   items.forEach((item, index) => {
     const lines = [];
     const num = String(index + 1).padStart(2, '0');
-    const psName = TOOL_LABELS_PS[item.type] || item.type;
-
-    if (includeComments) {
-      const modeTag = item.type === 'freehand' ? ` (${curveMode})` : '';
-      lines.push(`% [#${num}] ${psName}${modeTag}`);
-    }
+    const psName = item.type === 'polyline' && item.closed ? 'Polygon' : (TOOL_LABELS_PS[item.type] || item.type);
 
     const strokeEnabled = item.strokeEnabled !== false;
-    const fillEnabled = Boolean(item.fillEnabled) && (item.type === 'rect' || item.type === 'ellipse');
+    const fillEnabled =
+      Boolean(item.fillEnabled) &&
+      (item.type === 'rect' || item.type === 'ellipse' || (item.type === 'polyline' && item.closed));
     const [sr, sg, sb] = hexToRgbNormalized(item.color);
     const [fr, fg, fb] = hexToRgbNormalized(item.fillColor || item.color);
     const rawLw = item.lineWidth || 2;
     const lw = precision === 0 ? fmt(Math.max(1, Math.round(rawLw)), 0) : fmt(rawLw, 1);
+    let pointCount = null;
 
     if (item.type === 'freehand') {
-      const raw = dedupePoints(item.points);
-      const pts = simplifyRDP(raw, simplifyTolerance);
+      const pts = processFreehandPoints(item.points, sampleStep);
       if (pts.length === 0) return;
+      pointCount = pts.length;
+      freehandSampleCount += pts.length;
+      freehandRawCount += (item.points || []).length;
+
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName} (${curveMode}, ${pts.length} pts)`);
+      }
 
       lines.push(`${sr} ${sg} ${sb} setrgbcolor`);
       lines.push(`${lw} setlinewidth`);
@@ -175,7 +184,6 @@ export function compilePostScript(items, options) {
       operatorCount += 3;
 
       if (pts.length === 1) {
-        // Single dot rendered as a filled circle of diameter = lineWidth
         const rawRadius = Math.max(0.5, rawLw / 2);
         const radius = precision === 0 ? fmt(Math.max(1, Math.round(rawRadius)), 0) : fmt(rawRadius, precision);
         lines.push(`${fmt(pts[0].x, precision)} ${fmt(pts[0].y, precision)} ${radius} 0 360 arc`);
@@ -205,7 +213,42 @@ export function compilePostScript(items, options) {
         lines.push('stroke');
         operatorCount += 1;
       }
+    } else if (item.type === 'polyline') {
+      const pts = item.points || [];
+      if (pts.length < 2) return;
+      pointCount = pts.length;
+
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName} (${pts.length} pts)`);
+      }
+
+      lines.push('newpath');
+      lines.push(`${fmt(pts[0].x, precision)} ${fmt(pts[0].y, precision)} moveto`);
+      operatorCount += 2;
+      for (let i = 1; i < pts.length; i++) {
+        lines.push(`${fmt(pts[i].x, precision)} ${fmt(pts[i].y, precision)} lineto`);
+        operatorCount += 1;
+      }
+      if (item.closed) {
+        lines.push('closepath');
+        operatorCount += 1;
+      }
+
+      if (fillEnabled && strokeEnabled) {
+        lines.push(`gsave ${fr} ${fg} ${fb} setrgbcolor fill grestore`);
+        lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);
+        operatorCount += 7;
+      } else if (fillEnabled) {
+        lines.push(`${fr} ${fg} ${fb} setrgbcolor fill`);
+        operatorCount += 2;
+      } else {
+        lines.push(`${sr} ${sg} ${sb} setrgbcolor ${lw} setlinewidth stroke`);
+        operatorCount += 3;
+      }
     } else if (item.type === 'line') {
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName}`);
+      }
       lines.push(`${sr} ${sg} ${sb} setrgbcolor`);
       lines.push(`${lw} setlinewidth`);
       lines.push('newpath');
@@ -214,14 +257,17 @@ export function compilePostScript(items, options) {
       lines.push('stroke');
       operatorCount += 6;
     } else if (item.type === 'rect') {
-      const minX = Math.min(item.x, item.x + item.w);
-      const minY = Math.min(item.y, item.y + item.h);
-      const maxX = Math.max(item.x, item.x + item.w);
-      const maxY = Math.max(item.y, item.y + item.h);
-      const rx = precision === 0 ? Math.round(minX) : minX;
-      const ry = precision === 0 ? Math.round(minY) : minY;
-      const rw = precision === 0 ? Math.max(1, Math.round(maxX) - rx) : Math.abs(item.w);
-      const rh = precision === 0 ? Math.max(1, Math.round(maxY) - ry) : Math.abs(item.h);
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName}`);
+      }
+      const rMinX = Math.min(item.x, item.x + item.w);
+      const rMinY = Math.min(item.y, item.y + item.h);
+      const rMaxX = Math.max(item.x, item.x + item.w);
+      const rMaxY = Math.max(item.y, item.y + item.h);
+      const rx = precision === 0 ? Math.round(rMinX) : rMinX;
+      const ry = precision === 0 ? Math.round(rMinY) : rMinY;
+      const rw = precision === 0 ? Math.max(1, Math.round(rMaxX) - rx) : Math.abs(item.w);
+      const rh = precision === 0 ? Math.max(1, Math.round(rMaxY) - ry) : Math.abs(item.h);
 
       lines.push('newpath');
       lines.push(`${fmt(rx, precision)} ${fmt(ry, precision)} moveto`);
@@ -243,6 +289,9 @@ export function compilePostScript(items, options) {
         operatorCount += 3;
       }
     } else if (item.type === 'ellipse') {
+      if (includeComments) {
+        lines.push(`% [#${num}] ${psName}`);
+      }
       const rx = precision === 0 ? Math.max(1, Math.round(Math.abs(item.rx))) : Math.max(0.5, Math.abs(item.rx));
       const ry = precision === 0 ? Math.max(1, Math.round(Math.abs(item.ry))) : Math.max(0.5, Math.abs(item.ry));
       const isCircle = Math.abs(rx - ry) < 0.05;
@@ -252,7 +301,6 @@ export function compilePostScript(items, options) {
         lines.push(`${fmt(item.cx, precision)} ${fmt(item.cy, precision)} ${fmt(rx, precision)} 0 360 arc`);
         operatorCount += 2;
       } else {
-        // Save and restore CTM via matrix currentmatrix/setmatrix so the elliptical path survives for uniform-width stroke
         lines.push('matrix currentmatrix');
         lines.push(`  ${fmt(item.cx, precision)} ${fmt(item.cy, precision)} translate`);
         lines.push(`  ${fmt(rx, precision)} ${fmt(ry, precision)} scale`);
@@ -277,7 +325,8 @@ export function compilePostScript(items, options) {
     itemBlocks.push({
       id: item.id,
       index,
-      label: getItemSummaryLabel(item, index),
+      label: getItemSummaryLabel(item, index, pointCount),
+      pointCount,
       color: item.strokeEnabled !== false ? item.color : (item.fillColor || item.color),
       type: item.type,
       lines,
@@ -315,6 +364,8 @@ export function compilePostScript(items, options) {
       pathCount: items.length,
       operatorCount,
       byteSize,
+      freehandSampleCount,
+      freehandRawCount,
     },
   };
 }

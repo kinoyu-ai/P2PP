@@ -106,7 +106,7 @@
     <aside class="tool-rail" aria-label="描画ツールとインク">
       <div class="tool-group" role="toolbar" aria-label="描画ツール">
         <button type="button" class="tool-btn is-active" data-tool="pen" aria-pressed="true" title="ペン / フリーハンド (P)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M16.5 3.5L20.5 7.5L8.5 19.5L4 20.5L5 16L16.5 3.5Z" />
             <path d="M14 6L18 10" />
           </svg>
@@ -114,7 +114,7 @@
         </button>
 
         <button type="button" class="tool-btn" data-tool="line" aria-pressed="false" title="直線 (L / Shiftで45°固定)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <line x1="5" y1="19" x2="19" y2="5" />
             <circle cx="5" cy="19" r="1.75" fill="currentColor" />
             <circle cx="19" cy="5" r="1.75" fill="currentColor" />
@@ -122,22 +122,33 @@
           <span>直線</span>
         </button>
 
+        <button type="button" class="tool-btn" data-tool="polyline" aria-pressed="false" title="連続線・多角形 — クリックで点を繋ぎ、Enter/ダブルクリックで確定、始点で閉じる (K)">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4.5 18L10 7.5L15.5 15L19.5 6" />
+            <circle cx="4.5" cy="18" r="1.75" fill="currentColor" />
+            <circle cx="10" cy="7.5" r="1.75" fill="currentColor" />
+            <circle cx="15.5" cy="15" r="1.75" fill="currentColor" />
+            <circle cx="19.5" cy="6" r="1.75" fill="currentColor" />
+          </svg>
+          <span>連続線</span>
+        </button>
+
         <button type="button" class="tool-btn" data-tool="rect" aria-pressed="false" title="矩形 (R / Shiftで正方形)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <rect x="4.5" y="6" width="15" height="12" rx="1" />
           </svg>
           <span>矩形</span>
         </button>
 
         <button type="button" class="tool-btn" data-tool="ellipse" aria-pressed="false" title="楕円・円 (O / Shiftで正円)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <ellipse cx="12" cy="12" rx="8" ry="6" />
           </svg>
           <span>楕円</span>
         </button>
 
         <button type="button" class="tool-btn" data-tool="eraser" aria-pressed="false" title="消しゴム — 線を削る・図形を削除 (E)">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M15.5 4.5L20 9L10.5 18.5H6L3.5 16L15.5 4.5Z" />
             <path d="M11 9L15.5 13.5" />
             <path d="M10.5 18.5H20" />
@@ -169,7 +180,7 @@
       <div class="rail-divider" aria-hidden="true"></div>
 
       <div id="fillControls" class="fill-section" aria-label="図形の塗り設定">
-        <button id="fillToggleBtn" type="button" class="fill-toggle" aria-pressed="false" title="矩形・楕円の塗りつぶしを切替">
+        <button id="fillToggleBtn" type="button" class="fill-toggle" aria-pressed="false" title="矩形・楕円・閉じた多角形の塗りつぶしを切替">
           <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true">
             <rect x="3.5" y="3.5" width="13" height="13" rx="1.5" fill="currentColor" fill-opacity="0.28" />
           </svg>
@@ -193,32 +204,36 @@
 
         <div class="param-divider" aria-hidden="true"></div>
 
-        <div class="param-item">
-          <span class="param-label">出力曲線</span>
-          <div class="seg-control" role="group" aria-label="曲線出力形式">
-            <button type="button" class="seg-btn is-active" data-curve="curveto" aria-pressed="true" title="滑らかな3次ベジェ曲線 (curveto)">curveto</button>
-            <button type="button" class="seg-btn" data-curve="lineto" aria-pressed="false" title="折れ線セグメント (lineto)">lineto</button>
+        <div id="penSamplingGroup" class="param-group param-group-pen">
+          <div class="param-item">
+            <span class="param-label">曲線</span>
+            <div class="seg-control" role="group" aria-label="フリーハンド曲線出力形式">
+              <button type="button" class="seg-btn is-active" data-curve="curveto" aria-pressed="true" title="滑らかな3次ベジェ曲線 (curveto)">curveto</button>
+              <button type="button" class="seg-btn" data-curve="lineto" aria-pressed="false" title="折れ線セグメント (lineto)">lineto</button>
+            </div>
           </div>
-        </div>
 
-        <div class="param-item">
-          <label for="simplifySlider">簡略化</label>
-          <input id="simplifySlider" type="range" min="0.5" max="6" step="0.5" value="1.5" title="フリーハンド線の頂点簡略化許容誤差 (pt)" />
-          <output id="simplifyReadout" class="mono-val" for="simplifySlider">1.5 pt</output>
+          <div class="param-item">
+            <label for="sampleSlider">間引き</label>
+            <input id="sampleSlider" type="range" min="0" max="40" step="1" value="2" title="フリーハンドのサンプリング間隔（大きいほど点数を削減、0でそのまま出力）" />
+            <output id="sampleReadout" class="mono-val" for="sampleSlider">2 pt</output>
+            <span id="sampleCountBadge" class="sample-count-badge is-hidden" title="フリーハンドの出力点数合計">0点</span>
+          </div>
         </div>
 
         <div class="param-divider" aria-hidden="true"></div>
 
         <div class="param-item">
           <label for="lineCapSelect">線端</label>
-          <select id="lineCapSelect" class="param-select" title="PostScript setlinecap">
-            <option value="1">丸 (1)</option>
-            <option value="0">平 (0)</option>
-            <option value="2">角 (2)</option>
+          <select id="lineCapSelect" class="param-select" title="PostScript setlinecap / setlinejoin">
+            <option value="1">丸</option>
+            <option value="0">平</option>
+            <option value="2">角</option>
           </select>
         </div>
 
         <div class="param-toggles">
+          <button id="snapToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="既存の端点・頂点・角へ吸着して正確に繋ぐ (S / Alt押しで一時解除)">点スナップ</button>
           <button id="gridToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="PostScriptポイント方眼を表示 (G)">グリッド</button>
           <button id="bboxToggle" type="button" class="toggle-chip" aria-pressed="false" title="%%BoundingBox 範囲枠を表示">BBox</button>
         </div>
@@ -245,7 +260,7 @@
                 </button>
                 <p class="empty-title">ここに描くと、PostScript コードが即座に生成されます</p>
                 <p class="empty-desc">
-                  ペン・直線・矩形・楕円・消しゴムに対応。<span class="empty-hint-desktop">Shiftキーで正円・正方形・45°直線を描けます。</span>
+                  ペン・直線・連続線・矩形・楕円・消しゴムに対応。点スナップで既存の端点同士を正確に繋げます。<span class="empty-hint-desktop">Shiftキーで正円・正方形・45°直線を描けます。</span>
                 </p>
                 <div class="empty-actions">
                   <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>
@@ -254,6 +269,15 @@
               </div>
             </div>
           </div>
+        </div>
+
+        <!-- Contextual Floating Polyline Bar (only shown mid-polyline) -->
+        <div id="polylineBar" class="polyline-bar is-hidden" role="toolbar" aria-label="連続線の操作">
+          <span id="polylineCount" class="polyline-count">頂点 1</span>
+          <button id="polyCommitBtn" type="button" class="poly-btn poly-btn-primary" disabled title="連続線を確定 (Enter / ダブルクリック)">確定</button>
+          <button id="polyCloseBtn" type="button" class="poly-btn" disabled title="始点に繋いで閉じる (closepath)">閉じる</button>
+          <button id="polyUndoBtn" type="button" class="poly-btn" title="直前の頂点を戻す (Backspace)">1点戻す</button>
+          <button id="polyCancelBtn" type="button" class="poly-btn poly-btn-quiet" title="連続線をキャンセル (Esc)">取消</button>
         </div>
       </div>
     </main>
@@ -286,6 +310,7 @@
     <footer class="status-bar">
       <div class="status-left">
         <span id="statusCursor" class="status-mono">X — pt  Y — pt</span>
+        <span id="statusSnap" class="status-snap is-hidden"></span>
         <span class="status-sep hide-mobile" aria-hidden="true">·</span>
         <span class="status-origin">原点: 左下 (0, 0) pt</span>
       </div>
