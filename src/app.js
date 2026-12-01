@@ -6,7 +6,9 @@
 
 import { PlateCanvasEngine } from './canvas-engine.js';
 import { compilePostScript } from './postscript.js';
+import { interpretPostScript } from './ps-interpreter.js';
 import { SAMPLE_PLATES } from './samples.js';
+import { PS_CODE_SAMPLES } from './ps-samples.js';
 import { PS_FONTS, getFontSpec } from './fonts.js';
 
 const STORAGE_KEY = 'p2ps-studio-v1';
@@ -113,6 +115,7 @@ function cloneItems(items) {
 class P2PSApp {
   constructor() {
     this.state = {
+      mode: 'paint',        // 'paint' | 'preview'
       presetKey: 'plate43',
       widthPt: 640,
       heightPt: 480,
@@ -140,6 +143,8 @@ class P2PSApp {
       hoveredId: null,
       editingItemId: null,
       lastCompile: null,
+      psEditorText: '',
+      previewResult: null,
       hintDismissed: false,
       mobileTab: 'canvas',  // 'canvas' | 'code'
     };
@@ -149,17 +154,26 @@ class P2PSApp {
     this.draftItem = null;
     this.activeTextAnchor = null; // { psPt, canvasPt, scale }
     this.editingTextId = null;
+    this.lastValidPreviewResult = null;
+    this.previewTimer = null;
     this.clearConfirmTimer = null;
     this.clearConfirmArmed = false;
     this.toastTimer = null;
 
     this._queryDom();
     this._populateFonts();
+    this._populatePsSamples();
     this._loadDraft();
     this._initEngine();
     this._bindUi();
     this._bindKeyboard();
+    if (this.el.psCodeEditor && this.state.psEditorText) {
+      this.el.psCodeEditor.value = this.state.psEditorText;
+    }
     this._syncAll();
+    if (this.state.mode === 'preview') {
+      this._runPostScriptPreview(true);
+    }
   }
 
   _queryDom() {
@@ -173,6 +187,7 @@ class P2PSApp {
       plateFrame: $('plateFrame'),
       emptyHint: $('plateEmptyHint'),
       emptySampleBtn: $('emptySampleBtn'),
+      emptyPsPreviewBtn: $('emptyPsPreviewBtn'),
       emptyCloseBtn: $('emptyCloseBtn'),
       emptyDismissBtn: $('emptyDismissBtn'),
 
@@ -212,6 +227,9 @@ class P2PSApp {
       fontSizeSlider: $('fontSizeSlider'),
       fontSizeReadout: $('fontSizeReadout'),
       textAlignBtns: Array.from(document.querySelectorAll('[data-text-align]')),
+      previewBannerGroup: $('previewBannerGroup'),
+      previewPageMeta: $('previewPageMeta'),
+      exitPreviewBtn: $('exitPreviewBtn'),
       snapToggle: $('snapToggle'),
       gridToggle: $('gridToggle'),
       bboxToggle: $('bboxToggle'),
@@ -235,12 +253,26 @@ class P2PSApp {
       arcStepHint: $('arcStepHint'),
       arcCancelBtn: $('arcCancelBtn'),
 
-      // Inspector
+      // Inspector & Code-to-Preview Editor
+      modeBtns: Array.from(document.querySelectorAll('[data-app-mode]')),
+      paintModeControls: $('paintModeControls'),
+      previewModeControls: $('previewModeControls'),
+      psSampleSelect: $('psSampleSelect'),
+      psImportBtn: $('psImportBtn'),
+      psFileInput: $('psFileInput'),
       formatBtns: Array.from(document.querySelectorAll('[data-format]')),
       integerToggle: $('integerToggle'),
       commentsToggle: $('commentsToggle'),
       ledgerEl: $('plateLedger'),
+      psPreviewBar: $('psPreviewBar'),
+      psRunDot: $('psRunDot'),
+      psRunSummary: $('psRunSummary'),
+      psPullCanvasBtn: $('psPullCanvasBtn'),
+      codeScroll: $('codeScroll'),
       codePre: $('psCodeOutput'),
+      psEditorWrap: $('psEditorWrap'),
+      psLineNumbers: $('psLineNumbers'),
+      psCodeEditor: $('psCodeEditor'),
 
       // Status bar
       statusCursor: $('statusCursor'),
@@ -251,6 +283,8 @@ class P2PSApp {
 
       // Mobile view switch
       mobileTabBtns: Array.from(document.querySelectorAll('[data-mobile-tab]')),
+      mobileTabCanvasLabel: $('mobileTabCanvasLabel'),
+      mobileTabCodeLabel: $('mobileTabCodeLabel'),
       mobileCodeBadge: $('mobileCodeBadge'),
     };
   }
@@ -263,6 +297,17 @@ class P2PSApp {
       opt.value = font.id;
       opt.textContent = font.label;
       this.el.fontFamilySelect.appendChild(opt);
+    }
+  }
+
+  _populatePsSamples() {
+    if (!this.el.psSampleSelect) return;
+    this.el.psSampleSelect.innerHTML = '<option value="">コード例…</option>';
+    for (const sample of PS_CODE_SAMPLES) {
+      const opt = document.createElement('option');
+      opt.value = sample.id;
+      opt.textContent = sample.name;
+      this.el.psSampleSelect.appendChild(opt);
     }
   }
 
@@ -652,6 +697,9 @@ class P2PSApp {
   }
 
   loadSample(sampleId) {
+    if (this.state.mode === 'preview') {
+      this.state.mode = 'paint';
+    }
     this._cancelTextComposer();
     this.engine?.cancelPolyline();
     this.engine?.cancelArc();
@@ -666,6 +714,200 @@ class P2PSApp {
     this._saveDraft();
     this._syncAll();
     this._showToast(`サンプル「${sample.name}」を読み込みました`);
+  }
+
+  _setMode(nextMode, { loadDefaultSample = false } = {}) {
+    if (nextMode !== 'paint' && nextMode !== 'preview') return;
+    if (nextMode === 'preview') {
+      this._finalizeActivePolylineIfAny();
+      this.engine?.clearSnap();
+      this.state.mode = 'preview';
+      this.state.hintDismissed = true;
+
+      if (loadDefaultSample || !this.state.psEditorText.trim()) {
+        if (!loadDefaultSample && this.state.items.length > 0 && this.state.lastCompile?.plainText) {
+          this.state.psEditorText = this.state.lastCompile.plainText;
+        } else {
+          this.state.psEditorText = PS_CODE_SAMPLES[0].code;
+        }
+        this.lastValidPreviewResult = null;
+      }
+
+      if (this.el.psCodeEditor) {
+        this.el.psCodeEditor.value = this.state.psEditorText;
+      }
+      this._saveDraft();
+      this._syncControls();
+      this._updateEmptyState();
+      this._runPostScriptPreview(true);
+      requestAnimationFrame(() => this.engine.resize());
+      return;
+    }
+
+    this.state.mode = 'paint';
+    this._saveDraft();
+    this._syncAll();
+    requestAnimationFrame(() => this.engine.resize());
+  }
+
+  _runPostScriptPreview(immediate = false) {
+    clearTimeout(this.previewTimer);
+    if (!immediate) {
+      this.previewTimer = setTimeout(() => this._runPostScriptPreview(true), 55);
+      return;
+    }
+
+    const code = this.state.psEditorText || '';
+    const res = interpretPostScript(code, {
+      widthPt: this.state.widthPt,
+      heightPt: this.state.heightPt,
+    });
+
+    if (res.ok) {
+      this.lastValidPreviewResult = res;
+      this.state.previewResult = res;
+    } else if (!code.trim()) {
+      this.lastValidPreviewResult = null;
+      this.state.previewResult = res;
+    } else if (res.commands.length === 0 && this.lastValidPreviewResult) {
+      // Keep last valid visual preview on canvas while displaying inline error mid-typing
+      this.state.previewResult = {
+        ...this.lastValidPreviewResult,
+        ok: false,
+        error: res.error,
+        stats: res.stats,
+      };
+    } else {
+      this.state.previewResult = res;
+    }
+
+    this._syncPreviewDiagnostics(res);
+    this._syncEditorLineNumbers(res.error?.line || null);
+    this._saveDraft();
+    this.engine.setState(this.state);
+  }
+
+  _syncPreviewDiagnostics(res) {
+    if (!res) return;
+    const isErr = !res.ok && Boolean(res.error);
+    this.el.psPreviewBar?.classList.toggle('is-error', isErr);
+    if (this.el.psRunDot) {
+      this.el.psRunDot.classList.toggle('is-ok', !isErr);
+      this.el.psRunDot.classList.toggle('is-error', isErr);
+    }
+    if (this.el.psRunSummary) {
+      if (isErr) {
+        const prefix = res.error.line ? `行 ${res.error.line}: ` : '';
+        this.el.psRunSummary.textContent = `${prefix}${res.error.message}`;
+        this.el.psRunSummary.title = this.el.psRunSummary.textContent;
+      } else {
+        const ms = res.stats.elapsedMs < 10 ? res.stats.elapsedMs.toFixed(1) : Math.round(res.stats.elapsedMs);
+        this.el.psRunSummary.textContent =
+          `実行 OK · 描画 ${res.stats.paintCount} · スタック ${res.stats.stackDepth} · ${ms} ms`;
+        this.el.psRunSummary.title = this.el.psRunSummary.textContent;
+      }
+    }
+
+    const pg = this.state.previewResult?.page || res.page;
+    if (this.el.previewPageMeta && pg) {
+      const originNote =
+        pg.originX !== 0 || pg.originY !== 0 ? ` (${pg.originX}, ${pg.originY})` : '';
+      this.el.previewPageMeta.textContent =
+        `${Math.round(pg.widthPt)}×${Math.round(pg.heightPt)} pt${originNote}`;
+    }
+
+    const bb = this.state.previewResult?.bbox || res.bbox;
+    if (this.el.statusBbox && bb) {
+      this.el.statusBbox.textContent = `BBox ${bb.llx} ${bb.lly} ${bb.urx} ${bb.ury}`;
+    }
+    if (this.el.statusStats) {
+      const paintN = this.state.previewResult?.stats?.paintCount ?? res.stats.paintCount;
+      this.el.statusStats.innerHTML =
+        `描画 ${paintN} <span class="hide-mobile">· ステップ ${res.stats.stepCount} </span>· ${res.stats.byteSize} B<span class="hide-mobile"> · PS Preview</span>`;
+    }
+    if (this.el.mobileCodeBadge && this.state.mode === 'preview') {
+      this.el.mobileCodeBadge.textContent = String(
+        this.state.previewResult?.stats?.paintCount ?? res.stats.paintCount
+      );
+    }
+  }
+
+  _syncEditorLineNumbers(errorLine = null) {
+    if (!this.el.psLineNumbers) return;
+    const text = this.state.psEditorText || '';
+    const lineCount = Math.max(1, text.split('\n').length);
+    let html = '';
+    for (let i = 1; i <= lineCount; i++) {
+      if (errorLine === i) {
+        html += `<span class="ps-gutter-line is-error">${i}</span>`;
+      } else {
+        html += `<span class="ps-gutter-line">${i}</span>`;
+      }
+    }
+    this.el.psLineNumbers.innerHTML = html;
+    if (this.el.psCodeEditor) {
+      this.el.psLineNumbers.scrollTop = this.el.psCodeEditor.scrollTop;
+    }
+  }
+
+  _loadPsSample(sampleId) {
+    const sample = PS_CODE_SAMPLES.find((s) => s.id === sampleId);
+    if (!sample) return;
+    this.state.psEditorText = sample.code;
+    this.lastValidPreviewResult = null;
+    if (this.el.psCodeEditor) {
+      this.el.psCodeEditor.value = sample.code;
+      this.el.psCodeEditor.scrollTop = 0;
+    }
+    this._runPostScriptPreview(true);
+    this._showToast(`PS サンプル「${sample.name}」を読み込みました`);
+  }
+
+  _pullCanvasIntoEditor() {
+    if (this.state.items.length === 0) {
+      this._showToast('キャンバスに描画がありません');
+      return;
+    }
+    const compiled = compilePostScript(this.state.items, {
+      widthPt: this.state.widthPt,
+      heightPt: this.state.heightPt,
+      format: this.state.format,
+      curveMode: this.state.curveMode,
+      sampleStep: this.state.sampleStep,
+      precision: this.state.integerOutput ? 0 : 1,
+      includeComments: this.state.includeComments,
+      lineCap: this.state.lineCap,
+      lineJoin: this.state.lineJoin,
+    });
+    this.state.psEditorText = compiled.plainText;
+    this.lastValidPreviewResult = null;
+    if (this.el.psCodeEditor) {
+      this.el.psCodeEditor.value = compiled.plainText;
+      this.el.psCodeEditor.scrollTop = 0;
+    }
+    this._runPostScriptPreview(true);
+    this._showToast('現在の描画コードをエディタへ取り込みました');
+  }
+
+  async _importPsFile(file) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      this.state.psEditorText = text;
+      this.lastValidPreviewResult = null;
+      if (this.el.psCodeEditor) {
+        this.el.psCodeEditor.value = text;
+        this.el.psCodeEditor.scrollTop = 0;
+      }
+      if (this.state.mode !== 'preview') {
+        this._setMode('preview');
+      } else {
+        this._runPostScriptPreview(true);
+      }
+      this._showToast(`「${file.name}」を読み込みました`);
+    } catch {
+      this._showToast('ファイルの読み込みに失敗しました');
+    }
   }
 
   _dismissEmptyHint() {
@@ -714,15 +956,18 @@ class P2PSApp {
 
   async _copyCode() {
     this._finalizeActivePolylineIfAny();
-    const compiled = this.state.lastCompile;
-    if (!compiled) return;
+    const textToCopy =
+      this.state.mode === 'preview'
+        ? this.state.psEditorText || ''
+        : this.state.lastCompile?.plainText || '';
+    if (!textToCopy) return;
     try {
-      await navigator.clipboard.writeText(compiled.plainText);
+      await navigator.clipboard.writeText(textToCopy);
       this._showToast('PostScript コードをコピーしました');
       this._flashButtonText(this.el.copyBtn, 'コピー済み');
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = compiled.plainText;
+      ta.value = textToCopy;
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.appendChild(ta);
@@ -751,29 +996,40 @@ class P2PSApp {
 
   _downloadFile(format) {
     this._finalizeActivePolylineIfAny();
-    const compiled = compilePostScript(this.state.items, {
-      widthPt: this.state.widthPt,
-      heightPt: this.state.heightPt,
-      format,
-      curveMode: this.state.curveMode,
-      sampleStep: this.state.sampleStep,
-      precision: this.state.integerOutput ? 0 : 1,
-      includeComments: this.state.includeComments,
-      lineCap: this.state.lineCap,
-      lineJoin: this.state.lineJoin,
-    });
+    let plainText;
+    let byteSize;
+    let prefix = 'p2ps-plate';
+    if (this.state.mode === 'preview') {
+      plainText = this.state.psEditorText || '';
+      byteSize = new TextEncoder().encode(plainText).length;
+      prefix = 'p2ps-preview';
+    } else {
+      const compiled = compilePostScript(this.state.items, {
+        widthPt: this.state.widthPt,
+        heightPt: this.state.heightPt,
+        format,
+        curveMode: this.state.curveMode,
+        sampleStep: this.state.sampleStep,
+        precision: this.state.integerOutput ? 0 : 1,
+        includeComments: this.state.includeComments,
+        lineCap: this.state.lineCap,
+        lineJoin: this.state.lineJoin,
+      });
+      plainText = compiled.plainText;
+      byteSize = compiled.stats.byteSize;
+    }
 
-    const blob = new Blob([compiled.plainText], { type: 'application/postscript;charset=utf-8' });
+    const blob = new Blob([plainText], { type: 'application/postscript;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
     a.href = url;
-    a.download = `p2ps-plate-${stamp}.${format}`;
+    a.download = `${prefix}-${stamp}.${format}`;
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
     URL.revokeObjectURL(url);
-    this._showToast(`.${format} ファイルを書き出しました（${compiled.stats.byteSize} B）`);
+    this._showToast(`.${format} ファイルを書き出しました（${byteSize} B）`);
   }
 
   _bindUi() {
@@ -786,7 +1042,11 @@ class P2PSApp {
       this.state.widthPt = preset.widthPt;
       this.state.heightPt = preset.heightPt;
       this._saveDraft();
-      this._syncAll();
+      if (this.state.mode === 'preview') {
+        this._runPostScriptPreview(true);
+      } else {
+        this._syncAll();
+      }
     });
 
     this.el.sampleSelect.addEventListener('change', (e) => {
@@ -799,8 +1059,74 @@ class P2PSApp {
     this.el.emptySampleBtn?.addEventListener('click', () => {
       this.loadSample(SAMPLE_PLATES[0].id);
     });
+    this.el.emptyPsPreviewBtn?.addEventListener('click', () => {
+      this._setMode('preview', { loadDefaultSample: true });
+    });
     this.el.emptyCloseBtn?.addEventListener('click', () => this._dismissEmptyHint());
     this.el.emptyDismissBtn?.addEventListener('click', () => this._dismissEmptyHint());
+
+    // Bidirectional mode switch (Paint -> PS vs PS -> Preview)
+    this.el.modeBtns.forEach((btn) => {
+      btn.addEventListener('click', () => this._setMode(btn.dataset.appMode));
+    });
+    this.el.exitPreviewBtn?.addEventListener('click', () => this._setMode('paint'));
+
+    // Preview editor controls
+    this.el.psSampleSelect?.addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (!val) return;
+      this._loadPsSample(val);
+      e.target.value = '';
+    });
+    this.el.psPullCanvasBtn?.addEventListener('click', () => this._pullCanvasIntoEditor());
+    this.el.psImportBtn?.addEventListener('click', () => this.el.psFileInput?.click());
+    this.el.psFileInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) this._importPsFile(file);
+      e.target.value = '';
+    });
+
+    this.el.psCodeEditor?.addEventListener('input', () => {
+      this.state.psEditorText = this.el.psCodeEditor.value;
+      this._syncEditorLineNumbers(null);
+      this._runPostScriptPreview(false);
+    });
+    this.el.psCodeEditor?.addEventListener('scroll', () => {
+      if (this.el.psLineNumbers) {
+        this.el.psLineNumbers.scrollTop = this.el.psCodeEditor.scrollTop;
+      }
+    });
+    this.el.psCodeEditor?.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') {
+        e.preventDefault();
+        const ta = this.el.psCodeEditor;
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        ta.value = `${ta.value.slice(0, start)}  ${ta.value.slice(end)}`;
+        ta.selectionStart = ta.selectionEnd = start + 2;
+        this.state.psEditorText = ta.value;
+        this._syncEditorLineNumbers(null);
+        this._runPostScriptPreview(false);
+      } else if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        this._runPostScriptPreview(true);
+      }
+    });
+
+    // Drag & drop .ps / .eps files directly into the code editor
+    this.el.psEditorWrap?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.el.psEditorWrap.classList.add('is-dragover');
+    });
+    this.el.psEditorWrap?.addEventListener('dragleave', () => {
+      this.el.psEditorWrap.classList.remove('is-dragover');
+    });
+    this.el.psEditorWrap?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.el.psEditorWrap.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) this._importPsFile(file);
+    });
 
     // Header actions
     this.el.undoBtn.addEventListener('click', () => this.undo());
@@ -1116,6 +1442,10 @@ class P2PSApp {
   }
 
   _setTool(tool) {
+    if (this.state.mode === 'preview') {
+      this.state.mode = 'paint';
+      this._saveDraft();
+    }
     if (this.state.tool !== tool) {
       this._finalizeActivePolylineIfAny();
       this.engine?.clearSnap();
@@ -1124,8 +1454,8 @@ class P2PSApp {
       }
     }
     this.state.tool = tool;
-    this._syncControls();
-    this.engine.setState(this.state);
+    this._syncAll();
+    requestAnimationFrame(() => this.engine.resize());
   }
 
   _updateCursorReadout(pt, snap = null) {
@@ -1148,25 +1478,55 @@ class P2PSApp {
   }
 
   _updateEmptyState() {
-    const showHint = !this.state.hintDismissed && this.state.items.length === 0 && !this.draftItem;
+    const showHint =
+      this.state.mode !== 'preview' &&
+      !this.state.hintDismissed &&
+      this.state.items.length === 0 &&
+      !this.draftItem;
     this.el.emptyHint.classList.toggle('is-hidden', !showHint);
   }
 
   _syncControls() {
+    const isPreview = this.state.mode === 'preview';
+    if (this.el.app) {
+      this.el.app.dataset.mode = this.state.mode;
+    }
+
+    this.el.modeBtns.forEach((btn) => {
+      const active = btn.dataset.appMode === this.state.mode;
+      btn.classList.toggle('is-active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
+
+    this.el.paintModeControls?.classList.toggle('is-hidden', isPreview);
+    this.el.previewModeControls?.classList.toggle('is-hidden', !isPreview);
+    this.el.ledgerEl?.classList.toggle('is-hidden', isPreview);
+    this.el.psPreviewBar?.classList.toggle('is-hidden', !isPreview);
+    this.el.codeScroll?.classList.toggle('is-hidden', isPreview);
+    this.el.psEditorWrap?.classList.toggle('is-hidden', !isPreview);
+
+    if (this.el.mobileTabCanvasLabel) {
+      this.el.mobileTabCanvasLabel.textContent = isPreview ? 'PS プレビュー' : 'キャンバス描画';
+    }
+    if (this.el.mobileTabCodeLabel) {
+      this.el.mobileTabCodeLabel.textContent = isPreview ? 'PS エディタ' : 'PostScript 出力';
+    }
+
     this.el.paperSelect.value = this.state.presetKey;
 
     this.el.undoBtn.disabled =
-      this.undoStack.length === 0 &&
-      !this.engine?.hasActivePolyline() &&
-      !this.engine?.hasActiveArc();
-    this.el.redoBtn.disabled = this.redoStack.length === 0;
-    this.el.clearBtn.disabled = this.state.items.length === 0;
-    if (this.state.items.length === 0 && this.clearConfirmArmed) {
+      isPreview ||
+      (this.undoStack.length === 0 &&
+        !this.engine?.hasActivePolyline() &&
+        !this.engine?.hasActiveArc());
+    this.el.redoBtn.disabled = isPreview || this.redoStack.length === 0;
+    this.el.clearBtn.disabled = isPreview || this.state.items.length === 0;
+    if ((isPreview || this.state.items.length === 0) && this.clearConfirmArmed) {
       this._disarmClear();
     }
 
     this.el.toolBtns.forEach((btn) => {
-      const active = btn.dataset.tool === this.state.tool;
+      const active = !isPreview && btn.dataset.tool === this.state.tool;
       btn.classList.toggle('is-active', active);
       btn.setAttribute('aria-pressed', String(active));
     });
@@ -1199,17 +1559,19 @@ class P2PSApp {
       this.el.widthReadout.textContent = `${this.state.lineWidth.toFixed(1)} pt`;
     }
 
-    // Contextual parameter strip swap: Text controls vs Stroke/Pen controls
+    // Contextual parameter strip swap: Preview bar vs Text controls vs Stroke/Pen controls
     const isTextTool = this.state.tool === 'text';
-    this.el.strokeWidthItem?.classList.toggle('is-hidden', isTextTool);
-    this.el.paramDividerLeft?.classList.toggle('is-hidden', isTextTool);
-    this.el.penSamplingGroup?.classList.toggle('is-hidden', isTextTool);
-    this.el.paramDividerRight?.classList.toggle('is-hidden', isTextTool);
-    this.el.lineCapItem?.classList.toggle('is-hidden', isTextTool);
-    this.el.textControlsGroup?.classList.toggle('is-hidden', !isTextTool);
+    this.el.strokeWidthItem?.classList.toggle('is-hidden', isPreview || isTextTool);
+    this.el.paramDividerLeft?.classList.toggle('is-hidden', isPreview || isTextTool);
+    this.el.penSamplingGroup?.classList.toggle('is-hidden', isPreview || isTextTool);
+    this.el.paramDividerRight?.classList.toggle('is-hidden', isPreview || isTextTool);
+    this.el.lineCapItem?.classList.toggle('is-hidden', isPreview || isTextTool);
+    this.el.textControlsGroup?.classList.toggle('is-hidden', isPreview || !isTextTool);
+    this.el.previewBannerGroup?.classList.toggle('is-hidden', !isPreview);
+    this.el.snapToggle?.classList.toggle('is-hidden', isPreview);
 
     // Highlight freehand sampling controls cleanly when Pen tool is active
-    this.el.penSamplingGroup?.classList.toggle('is-active', this.state.tool === 'pen');
+    this.el.penSamplingGroup?.classList.toggle('is-active', !isPreview && this.state.tool === 'pen');
 
     if (this.el.fontFamilySelect) {
       this.el.fontFamilySelect.value = this.state.fontFamily;
@@ -1258,7 +1620,7 @@ class P2PSApp {
     this.el.commentsToggle.classList.toggle('is-active', this.state.includeComments);
     this.el.commentsToggle.setAttribute('aria-pressed', String(this.state.includeComments));
 
-    if (this.el.mobileCodeBadge) {
+    if (this.el.mobileCodeBadge && this.state.mode !== 'preview') {
       this.el.mobileCodeBadge.textContent = String(this.state.items.length);
     }
   }
@@ -1444,7 +1806,14 @@ class P2PSApp {
 
   _syncAll() {
     this._syncControls();
-    this._renderPostScript(false);
+    if (this.state.mode === 'preview') {
+      if (this.state.previewResult) {
+        this._syncPreviewDiagnostics(this.state.previewResult);
+      }
+      this._syncEditorLineNumbers(this.state.previewResult?.error?.line || null);
+    } else {
+      this._renderPostScript(false);
+    }
     this._updateEmptyState();
     this.engine.setState(this.state);
   }
@@ -1452,6 +1821,7 @@ class P2PSApp {
   _saveDraft() {
     try {
       const payload = {
+        mode: this.state.mode,
         presetKey: this.state.presetKey,
         curveMode: this.state.curveMode,
         sampleStep: this.state.sampleStep,
@@ -1464,6 +1834,7 @@ class P2PSApp {
         fontSize: this.state.fontSize,
         textAlign: this.state.textAlign,
         hintDismissed: this.state.hintDismissed,
+        psEditorText: (this.state.psEditorText || '').slice(0, 100000),
         items: this.state.items,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -1477,6 +1848,12 @@ class P2PSApp {
       const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
       if (!raw) return;
       const saved = JSON.parse(raw);
+      if (saved.mode === 'paint' || saved.mode === 'preview') {
+        this.state.mode = saved.mode;
+      }
+      if (typeof saved.psEditorText === 'string') {
+        this.state.psEditorText = saved.psEditorText;
+      }
       if (saved.presetKey && PAPER_PRESETS[saved.presetKey]) {
         this.state.presetKey = saved.presetKey;
         this.state.widthPt = PAPER_PRESETS[saved.presetKey].widthPt;

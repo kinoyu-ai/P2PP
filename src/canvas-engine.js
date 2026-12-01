@@ -24,6 +24,7 @@ import {
   eraseFromFreehand,
 } from './geometry.js';
 import { buildCanvasFont } from './fonts.js';
+import { renderPostScriptPreview } from './ps-interpreter.js';
 
 const LINECAP_MAP = ['butt', 'round', 'square'];
 const LINEJOIN_MAP = ['miter', 'round', 'bevel'];
@@ -50,6 +51,8 @@ export class PlateCanvasEngine {
     this.scale = 1;
     this.cssWidth = 640;
     this.cssHeight = 480;
+    this.lastOriginX = 0;
+    this.lastOriginY = 0;
     this.lastWidthPt = null;
     this.lastHeightPt = null;
 
@@ -75,13 +78,37 @@ export class PlateCanvasEngine {
     this._bindEvents();
   }
 
+  _getViewport(state = this.state) {
+    if (!state) return { originX: 0, originY: 0, widthPt: 640, heightPt: 480 };
+    if (state.mode === 'preview' && state.previewResult?.page) {
+      const p = state.previewResult.page;
+      return {
+        originX: p.originX || 0,
+        originY: p.originY || 0,
+        widthPt: p.widthPt || state.widthPt,
+        heightPt: p.heightPt || state.heightPt,
+      };
+    }
+    return {
+      originX: 0,
+      originY: 0,
+      widthPt: state.widthPt,
+      heightPt: state.heightPt,
+    };
+  }
+
   setState(state) {
+    const vp = this._getViewport(state);
     const sizeChanged =
-      this.lastWidthPt !== state.widthPt ||
-      this.lastHeightPt !== state.heightPt;
+      this.lastOriginX !== vp.originX ||
+      this.lastOriginY !== vp.originY ||
+      this.lastWidthPt !== vp.widthPt ||
+      this.lastHeightPt !== vp.heightPt;
     this.state = state;
-    this.lastWidthPt = state.widthPt;
-    this.lastHeightPt = state.heightPt;
+    this.lastOriginX = vp.originX;
+    this.lastOriginY = vp.originY;
+    this.lastWidthPt = vp.widthPt;
+    this.lastHeightPt = vp.heightPt;
     if (sizeChanged) {
       this.resize();
     } else {
@@ -175,19 +202,18 @@ export class PlateCanvasEngine {
   }
 
   psToCanvas(pt) {
-    const h = this.state.heightPt;
+    const { originX, originY, heightPt } = this._getViewport();
     return {
-      x: pt.x * this.scale,
-      y: (h - pt.y) * this.scale,
+      x: (pt.x - originX) * this.scale,
+      y: (originY + heightPt - pt.y) * this.scale,
     };
   }
 
   canvasToPs(px, py) {
-    const w = this.state.widthPt;
-    const h = this.state.heightPt;
+    const { originX, originY, widthPt, heightPt } = this._getViewport();
     return {
-      x: Math.max(0, Math.min(w, px / this.scale)),
-      y: Math.max(0, Math.min(h, h - py / this.scale)),
+      x: Math.max(originX, Math.min(originX + widthPt, originX + px / this.scale)),
+      y: Math.max(originY, Math.min(originY + heightPt, originY + heightPt - py / this.scale)),
     };
   }
 
@@ -276,10 +302,9 @@ export class PlateCanvasEngine {
     const availW = Math.max(180, maxW - outerPad - rulerPad);
     const availH = Math.max(160, rect.height - outerPad - rulerPad);
 
-    const wPt = this.state.widthPt;
-    const hPt = this.state.heightPt;
+    const { widthPt: wPt, heightPt: hPt } = this._getViewport();
     const rawScale = Math.min(availW / wPt, availH / hPt);
-    this.scale = Math.max(0.25, Math.min(rawScale, 1.8));
+    this.scale = Math.max(0.2, Math.min(rawScale, 1.8));
 
     this.cssWidth = Math.round(wPt * this.scale);
     this.cssHeight = Math.round(hPt * this.scale);
@@ -350,6 +375,7 @@ export class PlateCanvasEngine {
 
   _onPointerDown(e) {
     if (!this.state || e.button !== 0) return;
+    if (this.state.mode === 'preview') return;
     e.preventDefault();
     this.callbacks.onCanvasInteract?.();
 
@@ -621,6 +647,13 @@ export class PlateCanvasEngine {
   _onPointerMove(e) {
     if (!this.state) return;
     const rawPt = this.getEventPsPoint(e);
+    if (this.state.mode === 'preview') {
+      this.cursorPs = rawPt;
+      this.activeSnap = null;
+      this.callbacks.onCursorMove?.(rawPt, null);
+      this.renderRulers();
+      return;
+    }
     this.shiftHeld = e.shiftKey;
 
     // Active drag to reposition an existing placed text item
@@ -955,6 +988,24 @@ export class PlateCanvasEngine {
       this._drawGrid(ctx);
     }
 
+    if (this.state.mode === 'preview') {
+      const vp = this._getViewport();
+      if (this.state.previewResult) {
+        renderPostScriptPreview(ctx, this.state.previewResult, {
+          scale: this.scale,
+          originX: vp.originX,
+          originY: vp.originY,
+          heightPt: vp.heightPt,
+        });
+      }
+      if (this.state.showBBox && this.state.previewResult?.hasContent) {
+        this._drawBoundingBox(ctx, this.state.previewResult.bbox);
+      }
+      this._drawOriginMarker(ctx);
+      this.renderRulers();
+      return;
+    }
+
     if (this.state.showBBox && this.state.lastCompile?.hasContent) {
       this._drawBoundingBox(ctx, this.state.lastCompile.bbox);
     }
@@ -1264,16 +1315,18 @@ export class PlateCanvasEngine {
   }
 
   _drawGrid(ctx) {
-    const wPt = this.state.widthPt;
-    const hPt = this.state.heightPt;
+    const { originX, originY, widthPt: wPt, heightPt: hPt } = this._getViewport();
     const minorStep = 20;
     const majorStep = 100;
 
     ctx.save();
     ctx.lineWidth = 1;
 
-    for (let x = minorStep; x < wPt; x += minorStep) {
-      const cx = Math.round(x * this.scale) + 0.5;
+    const startX = Math.ceil(originX / minorStep) * minorStep;
+    const endX = originX + wPt;
+    for (let x = startX; x < endX; x += minorStep) {
+      if (x <= originX) continue;
+      const cx = Math.round((x - originX) * this.scale) + 0.5;
       ctx.strokeStyle = x % majorStep === 0 ? '#e3ddd0' : '#f1ede4';
       ctx.beginPath();
       ctx.moveTo(cx, 0);
@@ -1281,8 +1334,11 @@ export class PlateCanvasEngine {
       ctx.stroke();
     }
 
-    for (let y = minorStep; y < hPt; y += minorStep) {
-      const cy = Math.round((hPt - y) * this.scale) + 0.5;
+    const startY = Math.ceil(originY / minorStep) * minorStep;
+    const endY = originY + hPt;
+    for (let y = startY; y < endY; y += minorStep) {
+      if (y <= originY) continue;
+      const cy = Math.round((endY - y) * this.scale) + 0.5;
       ctx.strokeStyle = y % majorStep === 0 ? '#e3ddd0' : '#f1ede4';
       ctx.beginPath();
       ctx.moveTo(0, cy);
@@ -1321,9 +1377,14 @@ export class PlateCanvasEngine {
   }
 
   _drawOriginMarker(ctx) {
+    const { originX, originY, widthPt, heightPt } = this._getViewport();
+    if (0 < originX || 0 > originX + widthPt || 0 < originY || 0 > originY + heightPt) {
+      return;
+    }
+    const c = this.psToCanvas({ x: 0, y: 0 });
     ctx.save();
-    const ox = 0.5;
-    const oy = this.cssHeight - 0.5;
+    const ox = Math.round(c.x) + 0.5;
+    const oy = Math.round(c.y) - 0.5;
 
     ctx.strokeStyle = '#a34d20';
     ctx.lineWidth = 1.5;
@@ -1651,13 +1712,12 @@ export class PlateCanvasEngine {
   renderRulers() {
     if (!this.state || !this.rulerTop || !this.rulerLeft) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 3);
-    const wPt = this.state.widthPt;
-    const hPt = this.state.heightPt;
+    const { originX, originY, widthPt: wPt, heightPt: hPt } = this._getViewport();
     const rulerPad = 26;
     const major = 100;
     const minor = 20;
 
-    // Top horizontal ruler (0 -> wPt)
+    // Top horizontal ruler (originX -> originX + wPt)
     const tctx = this.rulerTop.getContext('2d');
     tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     tctx.fillStyle = '#f3efe6';
@@ -1671,8 +1731,10 @@ export class PlateCanvasEngine {
 
     tctx.font = '500 9.5px "JetBrains Mono", Consolas, monospace';
     tctx.fillStyle = '#4e5b68';
-    for (let x = 0; x <= wPt; x += minor) {
-      const px = Math.round(x * this.scale) + 0.5;
+    const startX = Math.ceil(originX / minor) * minor;
+    const endX = originX + wPt;
+    for (let x = startX; x <= endX; x += minor) {
+      const px = Math.round((x - originX) * this.scale) + 0.5;
       const isMajor = x % major === 0;
       const tickH = isMajor ? 9 : 4;
       tctx.strokeStyle = isMajor ? '#8d8578' : '#c9c1b2';
@@ -1686,7 +1748,7 @@ export class PlateCanvasEngine {
     }
 
     if (this.cursorPs) {
-      const cx = Math.round(this.cursorPs.x * this.scale) + 0.5;
+      const cx = Math.round((this.cursorPs.x - originX) * this.scale) + 0.5;
       tctx.strokeStyle = '#a34d20';
       tctx.lineWidth = 1.5;
       tctx.beginPath();
@@ -1695,7 +1757,7 @@ export class PlateCanvasEngine {
       tctx.stroke();
     }
 
-    // Left vertical ruler (0 at bottom -> hPt at top — true PostScript Y axis!)
+    // Left vertical ruler (originY at bottom -> originY + hPt at top — true PostScript Y axis!)
     const lctx = this.rulerLeft.getContext('2d');
     lctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     lctx.fillStyle = '#f3efe6';
@@ -1709,8 +1771,10 @@ export class PlateCanvasEngine {
 
     lctx.font = '500 9px "JetBrains Mono", Consolas, monospace';
     lctx.fillStyle = '#4e5b68';
-    for (let y = 0; y <= hPt; y += minor) {
-      const py = Math.round((hPt - y) * this.scale) + 0.5;
+    const startY = Math.ceil(originY / minor) * minor;
+    const endY = originY + hPt;
+    for (let y = startY; y <= endY; y += minor) {
+      const py = Math.round((endY - y) * this.scale) + 0.5;
       const isMajor = y % major === 0;
       const tickW = isMajor ? 9 : 4;
       lctx.strokeStyle = isMajor ? '#8d8578' : '#c9c1b2';
@@ -1728,7 +1792,7 @@ export class PlateCanvasEngine {
     }
 
     if (this.cursorPs) {
-      const cy = Math.round((hPt - this.cursorPs.y) * this.scale) + 0.5;
+      const cy = Math.round((endY - this.cursorPs.y) * this.scale) + 0.5;
       lctx.strokeStyle = '#a34d20';
       lctx.lineWidth = 1.5;
       lctx.beginPath();

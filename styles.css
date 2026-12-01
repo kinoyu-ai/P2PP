@@ -663,6 +663,43 @@ textarea {
   font-weight: 600;
 }
 
+.toggle-chip.is-hidden {
+  display: none;
+}
+
+.param-group-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.param-group-preview.is-hidden {
+  display: none;
+}
+
+.preview-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 3px;
+  background: var(--steel-100);
+  border: 1px solid var(--steel-600);
+  color: var(--steel-700);
+  font-size: 0.76rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.preview-page-meta {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.76rem;
+  color: var(--ink-600);
+  white-space: nowrap;
+}
+
 /* Plate Stage — direct hairline plate resting cleanly on warm archival stone */
 .plate-stage {
   flex: 1;
@@ -738,6 +775,19 @@ textarea {
 
 .plate-canvas[data-tool="text"][data-text-hover="grabbing"] {
   cursor: grabbing;
+}
+
+.app-shell[data-mode="preview"] .plate-canvas {
+  cursor: crosshair;
+}
+
+.app-shell[data-mode="preview"] .tool-rail {
+  opacity: 0.62;
+  transition: opacity 160ms var(--ease-out);
+}
+
+.app-shell[data-mode="preview"] .tool-rail:hover {
+  opacity: 0.94;
 }
 
 /* Inline on-canvas WYSIWYG text composer */
@@ -1008,26 +1058,33 @@ textarea {
   min-height: 44px;
   background: var(--stone-100);
   border-bottom: 1px solid var(--stone-300);
-  padding: 6px 14px;
+  padding: 6px 12px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
 }
 
-.code-header h2 {
-  margin: 0;
-  font-size: 0.9rem;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  color: var(--slate-900);
+.seg-mode .seg-btn {
+  font-family: var(--font-sans);
+  font-size: 0.76rem;
+  padding: 4px 8px;
   white-space: nowrap;
 }
 
 .code-header-controls {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 5px;
+}
+
+.code-header-controls.is-hidden {
+  display: none;
+}
+
+.ps-sample-select {
+  max-width: 146px;
 }
 
 /* Plate Ledger (#01 .. #N) — exact 2-row height on desktop so chips never bisect */
@@ -1042,6 +1099,79 @@ textarea {
   max-height: 76px;
   overflow-y: auto;
   scroll-padding: 8px;
+}
+
+.plate-ledger.is-hidden {
+  display: none;
+}
+
+/* PostScript Execution Diagnostics Strip (Preview Mode) */
+.ps-preview-bar {
+  background: #f6f3eb;
+  border-bottom: 1px solid var(--stone-300);
+  padding: 6px 12px;
+  min-height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ps-preview-bar.is-hidden {
+  display: none;
+}
+
+.ps-preview-bar.is-error {
+  background: var(--danger-100);
+  border-bottom-color: var(--danger-500);
+}
+
+.ps-run-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--success-600);
+}
+
+.ps-run-dot.is-error {
+  background: var(--danger-500);
+}
+
+.ps-run-summary {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11.5px;
+  color: var(--ink-900);
+}
+
+.ps-preview-bar.is-error .ps-run-summary {
+  color: #8f1d14;
+  font-weight: 600;
+}
+
+.ps-mini-btn {
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--stone-300);
+  border-radius: 3px;
+  background: var(--plate-white);
+  color: var(--ink-700);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 140ms var(--ease-out), color 140ms var(--ease-out), background 140ms var(--ease-out);
+}
+
+.ps-mini-btn:hover {
+  border-color: var(--slate-600);
+  color: var(--ink-900);
+  background: var(--stone-50);
 }
 
 .ledger-empty {
@@ -1134,6 +1264,83 @@ textarea {
   min-height: 0;
   overflow: auto;
   background: var(--stone-50);
+}
+
+.code-scroll.is-hidden {
+  display: none;
+}
+
+/* Live PostScript Code Editor (Preview Mode) */
+.ps-editor-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  background: var(--stone-50);
+  position: relative;
+  overflow: hidden;
+}
+
+.ps-editor-wrap.is-hidden {
+  display: none;
+}
+
+.ps-editor-wrap.is-dragover {
+  outline: 2px dashed var(--copper-500);
+  outline-offset: -4px;
+  background: var(--copper-100);
+}
+
+.ps-gutter {
+  width: 42px;
+  flex-shrink: 0;
+  overflow: hidden;
+  background: var(--stone-100);
+  border-right: 1px solid var(--stone-200);
+  padding: 12px 6px 24px 4px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.79rem;
+  line-height: 1.62;
+  color: var(--ink-600);
+  text-align: right;
+  user-select: none;
+}
+
+.ps-gutter-line {
+  display: block;
+}
+
+.ps-gutter-line.is-error {
+  background: var(--danger-500);
+  color: #ffffff;
+  border-radius: 2px;
+  padding: 0 3px;
+  margin: 0 -3px;
+  font-weight: 700;
+}
+
+.ps-editor {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 0;
+  resize: none;
+  outline: none;
+  background: transparent;
+  padding: 12px 14px 24px 12px;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 0.79rem;
+  line-height: 1.62;
+  color: var(--ink-900);
+  white-space: pre;
+  overflow: auto;
+  tab-size: 2;
+}
+
+.ps-editor::placeholder {
+  color: var(--ink-600);
+  opacity: 0.75;
 }
 
 .ps-code {
@@ -1436,8 +1643,21 @@ textarea {
     display: none;
   }
 
-  .app-shell[data-mobile-tab="code"] {
+  .app-shell[data-mobile-tab="code"],
+  .app-shell[data-mode="preview"] {
     grid-template-rows: auto 38px minmax(0, 1fr) 28px;
+  }
+
+  .app-shell[data-mode="preview"] .tool-rail {
+    display: none;
+  }
+
+  .app-shell[data-mode="preview"] .status-bar {
+    grid-row: 4;
+  }
+
+  .app-shell[data-mode="preview"] .status-toast {
+    bottom: 38px;
   }
 
   .workbench {

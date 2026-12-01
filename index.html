@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
-  <div id="appShell" class="app-shell" data-mobile-tab="canvas">
+  <div id="appShell" class="app-shell" data-mobile-tab="canvas" data-mode="paint">
     <!-- Top Command Bar -->
     <header class="top-bar">
       <div class="brand-lockup">
@@ -96,11 +96,11 @@
 
     <!-- Mobile View Switcher (< 960px only) -->
     <nav class="mobile-tabs" role="tablist" aria-label="表示切替">
-      <button type="button" class="mobile-tab is-active" role="tab" aria-selected="true" data-mobile-tab="canvas">
-        キャンバス描画
+      <button id="mobileTabCanvas" type="button" class="mobile-tab is-active" role="tab" aria-selected="true" data-mobile-tab="canvas">
+        <span id="mobileTabCanvasLabel">キャンバス描画</span>
       </button>
-      <button type="button" class="mobile-tab" role="tab" aria-selected="false" data-mobile-tab="code">
-        PostScript 出力 <span id="mobileCodeBadge" class="tab-count">0</span>
+      <button id="mobileTabCode" type="button" class="mobile-tab" role="tab" aria-selected="false" data-mobile-tab="code">
+        <span id="mobileTabCodeLabel">PostScript</span> <span id="mobileCodeBadge" class="tab-count">0</span>
       </button>
     </nav>
 
@@ -269,6 +269,12 @@
           </div>
         </div>
 
+        <div id="previewBannerGroup" class="param-group param-group-preview is-hidden">
+          <span class="preview-mode-pill">PS 動的プレビュー</span>
+          <span id="previewPageMeta" class="preview-page-meta">640×480 pt</span>
+          <button id="exitPreviewBtn" type="button" class="toggle-chip" title="描画モード（キャンバス → PostScript）に戻る">描画モードへ戻る</button>
+        </div>
+
         <div class="param-toggles">
           <button id="snapToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="既存の端点・頂点・角へ吸着して正確に繋ぐ (S / Alt押しで一時解除)">点スナップ</button>
           <button id="gridToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="PostScriptポイント方眼を表示 (G)">グリッド</button>
@@ -308,6 +314,7 @@
                 </p>
                 <div class="empty-actions">
                   <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>
+                  <button id="emptyPsPreviewBtn" type="button" class="empty-dismiss-btn">PSコードからプレビュー</button>
                   <button id="emptyDismissBtn" type="button" class="empty-dismiss-btn">閉じて描く</button>
                 </div>
               </div>
@@ -331,11 +338,15 @@
       </div>
     </main>
 
-    <!-- Right Live PostScript Inspector -->
-    <section class="code-pane" aria-label="ライブ PostScript 出力">
+    <!-- Right Live PostScript Inspector / Code-to-Preview Editor -->
+    <section class="code-pane" aria-label="PostScript インスペクタとライブプレビュー">
       <div class="code-header">
-        <h2>PostScript 出力</h2>
-        <div class="code-header-controls">
+        <div class="seg-control seg-mode" role="tablist" aria-label="変換モード切替">
+          <button type="button" class="seg-btn is-active" role="tab" aria-selected="true" data-app-mode="paint" title="キャンバスに描いた絵を PostScript コードへ変換">描画 → PS</button>
+          <button type="button" class="seg-btn" role="tab" aria-selected="false" data-app-mode="preview" title="PostScript コードを編集・貼付して動的にプレビュー生成">PS → プレビュー</button>
+        </div>
+
+        <div id="paintModeControls" class="code-header-controls">
           <div class="seg-control seg-steel" role="group" aria-label="ファイル形式">
             <button type="button" class="seg-btn is-active" data-format="ps" aria-pressed="true">.ps</button>
             <button type="button" class="seg-btn" data-format="eps" aria-pressed="false">.eps</button>
@@ -343,12 +354,41 @@
           <button id="integerToggle" type="button" class="toggle-chip" aria-pressed="false" title="座標と線幅を小数点なしの整数で出力する">整数</button>
           <button id="commentsToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="パス番号コメントを含める">注釈</button>
         </div>
+
+        <div id="previewModeControls" class="code-header-controls is-hidden">
+          <label class="sr-only" for="psSampleSelect">PostScript コード例</label>
+          <select id="psSampleSelect" class="param-select ps-sample-select" title="PostScript コード例を読み込む">
+            <option value="">コード例…</option>
+          </select>
+          <button id="psImportBtn" type="button" class="toggle-chip" title=".ps / .eps ファイルを読み込む">開く</button>
+          <input id="psFileInput" type="file" accept=".ps,.eps,.txt,application/postscript" hidden />
+        </div>
       </div>
 
       <div id="plateLedger" class="plate-ledger" aria-label="描画パス台帳"></div>
 
-      <div class="code-scroll">
+      <div id="psPreviewBar" class="ps-preview-bar is-hidden" role="status" aria-live="polite">
+        <span id="psRunDot" class="ps-run-dot is-ok" aria-hidden="true"></span>
+        <span id="psRunSummary" class="ps-run-summary">待機中</span>
+        <button id="psPullCanvasBtn" type="button" class="ps-mini-btn" title="現在のキャンバス描画のPostScriptコードをエディタへ取り込む">描画を取込</button>
+      </div>
+
+      <div id="codeScroll" class="code-scroll">
         <pre id="psCodeOutput" class="ps-code" tabindex="0" aria-live="polite"></pre>
+      </div>
+
+      <div id="psEditorWrap" class="ps-editor-wrap is-hidden">
+        <div id="psLineNumbers" class="ps-gutter" aria-hidden="true">1</div>
+        <textarea
+          id="psCodeEditor"
+          class="ps-editor"
+          spellcheck="false"
+          autocomplete="off"
+          autocorrect="off"
+          autocapitalize="off"
+          aria-label="PostScript コードエディタ"
+          placeholder="%!PS-Adobe-3.0&#10;% PostScript コードを入力または .ps / .eps ファイルをドロップするとリアルタイムにプレビュー描画されます"
+        ></textarea>
       </div>
     </section>
 

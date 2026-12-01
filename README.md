@@ -11,11 +11,15 @@
   - 8 色のアーカイブインク＋自由色ピッカー（線・塗り共通）、矩形・楕円・円弧・閉じた多角形の塗りつぶしトグル
   - 線幅調整（`0.5`〜`24 pt`）、線端スタイル（`setlinecap`: 丸・平・角）
   - Undo / Redo（最大 100 ステップ、`Ctrl+Z` / `Ctrl+Y`）、2 段階確認付き全消去（Undo 復元対応）、用紙サイズプリセット（4:3・ポストカード縦/横 `100×148mm`・A4 縦/横・正方形）
-- **リアルタイム PostScript 変換**:
+- **リアルタイム PostScript 変換（描画 → PS）**:
   - PostScript 標準座標系（左下原点 `(0, 0)`・ポイント単位 `pt`）と目盛定規・グリッド・`%%BoundingBox` 枠表示
   - **ベジェ曲線 (`curveto`)** と **折れ線 (`lineto`)** の即時切替、フリーハンドの **サンプリング間引きスライダー (`0`〜`40 pt` + リアルタイム点数表示)**、および座標・線幅の **整数出力オプション** による非破壊リアルタイム再計算
   - 標準 PostScript (`.ps` / `PS-Adobe-3.0`) と Encapsulated PostScript (`.eps` / `EPSF-3.0` + `%%HiResBoundingBox`) の切替・ダウンロード・ワンクリックコピー
   - **プレート台帳 (`#01`, `#02`, …)**: 描いたストローク（点数付き）と PostScript ブロックの 1 対 1 ホバー／クリック連動ハイライト・個別削除
+- **PostScript → 動的プレビュー（コード実行・逆変換）**:
+  - 右パネルの **`PS → プレビュー`** 切替から、PostScript コードを入力・編集・貼付・`.ps/.eps` ファイル読込（ドロップ対応）すると、ゼロ依存の組み込み PostScript Level 2 インタプリタがリアルタイムにプレビュー描画
+  - パス描画 (`moveto`, `lineto`, `curveto`, `arc`, `arcn`, `arct`, `closepath`, `rectfill`, `rectstroke`, `clip`, `eoclip`, `setdash`)、色空間 (`setgray`, `setrgbcolor`, `sethsbcolor`, `setcmykcolor`)、座標変換 (`translate`, `rotate`, `scale`, `concat`, `matrix currentmatrix ... setmatrix`, `gsave`/`grestore`)、制御構文 (`def`, `{ ... }`, `dict`/`begin`/`end`, `if`/`ifelse`, `repeat`, `for`, `loop`/`exit`, 数学・三角関数)、テキスト (`findfont`, `scalefont`, `makefont`, `selectfont`, `show`, `stringwidth`, UTF-16BE 日本語 CID) に対応
+  - `setpagedevice` の `/PageSize` および `%%BoundingBox`（負座標含む）に自動連動し、行番号付きエラー診断・無限ループ保護・4種類のプロシージャルサンプル（幾何学ロゼット／再帰フラクタル樹木／アナログ時計／ポストカード年賀状）・現在の描画コード取込を搭載
 
 ## ショートカットキー
 
