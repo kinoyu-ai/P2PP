@@ -133,6 +133,7 @@ class P2PSApp {
       sampleStep: 2,        // 0..40 pt freehand sampling interval
       showSampleNodes: false,
       snapEnabled: true,
+      orthoSnapEnabled: true,
       format: 'ps',         // 'ps' | 'eps'
       integerOutput: false,
       includeComments: true,
@@ -231,6 +232,7 @@ class P2PSApp {
       previewPageMeta: $('previewPageMeta'),
       exitPreviewBtn: $('exitPreviewBtn'),
       snapToggle: $('snapToggle'),
+      orthoToggle: $('orthoToggle'),
       gridToggle: $('gridToggle'),
       bboxToggle: $('bboxToggle'),
 
@@ -320,7 +322,7 @@ class P2PSApp {
       plateFrameEl: this.el.plateFrame,
       callbacks: {
         onCanvasInteract: () => this._dismissEmptyHint(),
-        onCursorMove: (pt, snap) => this._updateCursorReadout(pt, snap),
+        onCursorMove: (pt, snap, axisSnap) => this._updateCursorReadout(pt, snap, axisSnap),
         onPolylineStateChange: (poly) => this._syncPolylineBar(poly),
         onArcStateChange: (arc) => this._syncArcBar(arc),
         onSelectItem: (id) => {
@@ -1263,7 +1265,7 @@ class P2PSApp {
     this.el.textCommitBtn?.addEventListener('click', () => this._commitTextComposer());
     this.el.textCancelBtn?.addEventListener('click', () => this._cancelTextComposer());
 
-    // Snap / Grid / BBox toggles
+    // Snap / Ortho / Grid / BBox toggles
     this.el.snapToggle.addEventListener('click', () => {
       this.state.snapEnabled = !this.state.snapEnabled;
       this._saveDraft();
@@ -1273,6 +1275,21 @@ class P2PSApp {
         this.state.snapEnabled
           ? '点スナップ ON（既存の端点・角へ自動吸着）'
           : '点スナップ OFF'
+      );
+    });
+
+    this.el.orthoToggle?.addEventListener('click', () => {
+      this.state.orthoSnapEnabled = !this.state.orthoSnapEnabled;
+      if (!this.state.orthoSnapEnabled) {
+        this.engine?.clearSnap();
+      }
+      this._saveDraft();
+      this._syncControls();
+      this.engine.setState(this.state);
+      this._showToast(
+        this.state.orthoSnapEnabled
+          ? '水平・垂直スナップ ON（ほぼ縦横を自動補正）'
+          : '水平・垂直スナップ OFF'
       );
     });
 
@@ -1396,6 +1413,19 @@ class P2PSApp {
         this._saveDraft();
         this._syncControls();
         this.engine.setState(this.state);
+      } else if (key === 'h') {
+        this.state.orthoSnapEnabled = !this.state.orthoSnapEnabled;
+        if (!this.state.orthoSnapEnabled) {
+          this.engine?.clearSnap();
+        }
+        this._saveDraft();
+        this._syncControls();
+        this.engine.setState(this.state);
+        this._showToast(
+          this.state.orthoSnapEnabled
+            ? '水平・垂直スナップ ON（ほぼ縦横を自動補正）'
+            : '水平・垂直スナップ OFF'
+        );
       } else if (key === 'g') {
         this.state.showGrid = !this.state.showGrid;
         this._syncControls();
@@ -1458,7 +1488,7 @@ class P2PSApp {
     requestAnimationFrame(() => this.engine.resize());
   }
 
-  _updateCursorReadout(pt, snap = null) {
+  _updateCursorReadout(pt, snap = null, axisSnap = null) {
     if (this.el.statusCursor) {
       if (!pt) {
         this.el.statusCursor.textContent = 'X — pt  Y — pt';
@@ -1468,8 +1498,16 @@ class P2PSApp {
       }
     }
     if (this.el.statusSnap) {
-      if (snap) {
+      if (snap && axisSnap) {
+        this.el.statusSnap.textContent = `吸着: ${snap.label} · ${axisSnap.label}`;
+        this.el.statusSnap.classList.remove('is-hidden');
+      } else if (snap) {
         this.el.statusSnap.textContent = `吸着: ${snap.label}`;
+        this.el.statusSnap.classList.remove('is-hidden');
+      } else if (axisSnap) {
+        this.el.statusSnap.textContent = axisSnap.fromFreehand
+          ? `補正: ${axisSnap.label}`
+          : `吸着: ${axisSnap.label}`;
         this.el.statusSnap.classList.remove('is-hidden');
       } else {
         this.el.statusSnap.classList.add('is-hidden');
@@ -1569,6 +1607,7 @@ class P2PSApp {
     this.el.textControlsGroup?.classList.toggle('is-hidden', isPreview || !isTextTool);
     this.el.previewBannerGroup?.classList.toggle('is-hidden', !isPreview);
     this.el.snapToggle?.classList.toggle('is-hidden', isPreview);
+    this.el.orthoToggle?.classList.toggle('is-hidden', isPreview);
 
     // Highlight freehand sampling controls cleanly when Pen tool is active
     this.el.penSamplingGroup?.classList.toggle('is-active', !isPreview && this.state.tool === 'pen');
@@ -1601,6 +1640,10 @@ class P2PSApp {
 
     this.el.snapToggle.classList.toggle('is-active', this.state.snapEnabled);
     this.el.snapToggle.setAttribute('aria-pressed', String(this.state.snapEnabled));
+    if (this.el.orthoToggle) {
+      this.el.orthoToggle.classList.toggle('is-active', this.state.orthoSnapEnabled);
+      this.el.orthoToggle.setAttribute('aria-pressed', String(this.state.orthoSnapEnabled));
+    }
     this.el.gridToggle.classList.toggle('is-active', this.state.showGrid);
     this.el.gridToggle.setAttribute('aria-pressed', String(this.state.showGrid));
     this.el.bboxToggle.classList.toggle('is-active', this.state.showBBox);
@@ -1826,6 +1869,7 @@ class P2PSApp {
         curveMode: this.state.curveMode,
         sampleStep: this.state.sampleStep,
         snapEnabled: this.state.snapEnabled,
+        orthoSnapEnabled: this.state.orthoSnapEnabled,
         format: this.state.format,
         integerOutput: this.state.integerOutput,
         includeComments: this.state.includeComments,
@@ -1869,6 +1913,9 @@ class P2PSApp {
       }
       if (typeof saved.snapEnabled === 'boolean') {
         this.state.snapEnabled = saved.snapEnabled;
+      }
+      if (typeof saved.orthoSnapEnabled === 'boolean') {
+        this.state.orthoSnapEnabled = saved.orthoSnapEnabled;
       }
       if (saved.format === 'ps' || saved.format === 'eps') {
         this.state.format = saved.format;

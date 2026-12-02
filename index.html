@@ -277,6 +277,7 @@
 
         <div class="param-toggles">
           <button id="snapToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="既存の端点・頂点・角へ吸着して正確に繋ぐ (S / Alt押しで一時解除)">点スナップ</button>
+          <button id="orthoToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="ほぼ縦・横の線を水平・垂直に自動補正 (H / Alt押しで一時解除)">水平垂直</button>
           <button id="gridToggle" type="button" class="toggle-chip is-active" aria-pressed="true" title="PostScriptポイント方眼を表示 (G)">グリッド</button>
           <button id="bboxToggle" type="button" class="toggle-chip" aria-pressed="false" title="%%BoundingBox 範囲枠を表示">BBox</button>
         </div>
@@ -310,7 +311,7 @@
                 </button>
                 <p class="empty-title">ここに描くと、PostScript コードが即座に生成されます</p>
                 <p class="empty-desc">
-                  ペン・直線・連続線・円弧・矩形・楕円・文字・消しゴムに対応。点スナップで既存の端点同士を正確に繋げます。<span class="empty-hint-desktop">文字はドラッグで移動、Shiftキーで正円・正方形・45°直線を描けます。</span>
+                  ペン・直線・連続線・円弧・矩形・楕円・文字・消しゴムに対応。点スナップで端点同士を繋ぎ、ほぼ縦横の線は自動で水平・垂直に補正されます。<span class="empty-hint-desktop">文字はドラッグで移動、Shiftキーで正円・正方形・45°直線を描けます。</span>
                 </p>
                 <div class="empty-actions">
                   <button id="emptySampleBtn" type="button" class="empty-sample-btn">サンプルプレートを試す</button>

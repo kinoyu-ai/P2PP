@@ -14,6 +14,8 @@ import {
   processFreehandPoints,
   pointsToCubicBeziers,
   snapAngle45,
+  snapOrthoAxis,
+  detectOrthoFreehandStroke,
   constrainSquare,
   collectSnapTargets,
   findSnapTarget,
@@ -66,8 +68,10 @@ export class PlateCanvasEngine {
     this.lastTextClickTime = 0;
     this.lastTextClickId = null;
     this.dragStartPs = null;
+    this.dragStartSnapped = false;
     this.cursorPs = null;
     this.activeSnap = null;
+    this.activeAxisSnap = null;
     this.eraserDirty = false;
     this.lastPolylineTapTime = 0;
     this.lastPolylineTapPt = null;
@@ -139,9 +143,10 @@ export class PlateCanvasEngine {
   }
 
   clearSnap() {
-    if (!this.activeSnap) return;
+    if (!this.activeSnap && !this.activeAxisSnap) return;
     this.activeSnap = null;
-    this.callbacks.onCursorMove?.(this.cursorPs, null);
+    this.activeAxisSnap = null;
+    this.callbacks.onCursorMove?.(this.cursorPs, null, null);
   }
 
   commitPolyline(forceClose = false) {
@@ -267,28 +272,90 @@ export class PlateCanvasEngine {
   }
 
   _resolvePoint(rawPt, { altKey = false, shiftKey = false, anchorPt = null, mode = 'free', excludeId = null } = {}) {
-    if (!this.state) return { pt: rawPt, snap: null };
+    if (!this.state) return { pt: rawPt, snap: null, axisSnap: null };
 
     let candidate = rawPt;
+    let axisSnap = null;
+
     if (shiftKey && anchorPt) {
       if (mode === 'angle45') {
         candidate = snapAngle45(anchorPt, rawPt);
+        const dx = candidate.x - anchorPt.x;
+        const dy = candidate.y - anchorPt.y;
+        const len = Math.hypot(dx, dy);
+        if (len * this.scale >= 6) {
+          if (Math.abs(dy) < 1e-6) {
+            axisSnap = {
+              axis: 'h',
+              label: '水平',
+              anchor: anchorPt,
+              pt: candidate,
+              lengthPt: Math.abs(dx),
+            };
+          } else if (Math.abs(dx) < 1e-6) {
+            axisSnap = {
+              axis: 'v',
+              label: '垂直',
+              anchor: anchorPt,
+              pt: candidate,
+              lengthPt: Math.abs(dy),
+            };
+          }
+        }
       } else if (mode === 'square') {
         candidate = constrainSquare(anchorPt, rawPt);
+      }
+    } else if (!altKey && this.state.orthoSnapEnabled && anchorPt && mode === 'angle45') {
+      const ortho = snapOrthoAxis(anchorPt, rawPt, { scale: this.scale });
+      if (ortho) {
+        candidate = ortho.pt;
+        axisSnap = {
+          axis: ortho.axis,
+          label: ortho.label,
+          anchor: anchorPt,
+          pt: ortho.pt,
+          lengthPt: ortho.lengthPt,
+        };
       }
     }
 
     if (!this.state.snapEnabled || altKey || this.state.tool === 'eraser') {
-      return { pt: candidate, snap: null };
+      return { pt: candidate, snap: null, axisSnap };
     }
 
     const targets = this._getSnapTargets(excludeId);
     const radiusPt = SNAP_RADIUS_PX / this.scale;
     const snap = findSnapTarget(rawPt, targets, radiusPt);
     if (snap) {
-      return { pt: { x: snap.x, y: snap.y }, snap };
+      const snappedPt = { x: snap.x, y: snap.y };
+      let alignedAxisSnap = null;
+      if (anchorPt && mode === 'angle45') {
+        const dx = snappedPt.x - anchorPt.x;
+        const dy = snappedPt.y - anchorPt.y;
+        const len = Math.hypot(dx, dy);
+        if (len * this.scale >= 6) {
+          if (Math.abs(dy) < 0.15) {
+            alignedAxisSnap = {
+              axis: 'h',
+              label: '水平',
+              anchor: anchorPt,
+              pt: snappedPt,
+              lengthPt: Math.abs(dx),
+            };
+          } else if (Math.abs(dx) < 0.15) {
+            alignedAxisSnap = {
+              axis: 'v',
+              label: '垂直',
+              anchor: anchorPt,
+              pt: snappedPt,
+              lengthPt: Math.abs(dy),
+            };
+          }
+        }
+      }
+      return { pt: snappedPt, snap, axisSnap: alignedAxisSnap };
     }
-    return { pt: candidate, snap: null };
+    return { pt: candidate, snap: null, axisSnap };
   }
 
   resize() {
@@ -353,11 +420,12 @@ export class PlateCanvasEngine {
       if (!this.isPointerDown) {
         this.cursorPs = null;
         this.activeSnap = null;
+        this.activeAxisSnap = null;
         if (this.canvas.dataset.textHover) {
           this.canvas.dataset.textHover = '';
           this.callbacks.onTextHover?.(null);
         }
-        this.callbacks.onCursorMove?.(null, null);
+        this.callbacks.onCursorMove?.(null, null, null);
         this.renderRulers();
         this.render();
       }
@@ -387,7 +455,7 @@ export class PlateCanvasEngine {
     if (tool === 'text') {
       const hitText = findTextItemAt(this.state.items, rawPt, 6 / this.scale);
       if (hitText) {
-        this.canvas.setPointerCapture(e.pointerId);
+        try { this.canvas.setPointerCapture(e.pointerId); } catch {}
         this.isPointerDown = true;
         this.activePointerId = e.pointerId;
         this.canvas.dataset.textHover = 'grabbing';
@@ -408,7 +476,8 @@ export class PlateCanvasEngine {
       const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(pt, snap, null);
       const canvasPt = this.psToCanvas(pt);
       this.callbacks.onTextPlace?.(pt, canvasPt, this.scale);
       this.render();
@@ -417,7 +486,7 @@ export class PlateCanvasEngine {
 
     // Circular Arc tool: 3 points (Start -> End -> Curve bulge), supports both 3-click and drag-then-bend
     if (tool === 'arc') {
-      const { pt, snap } = this._resolvePoint(rawPt, {
+      const { pt, snap, axisSnap } = this._resolvePoint(rawPt, {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         anchorPt: this.arcDraft?.step === 1 ? this.arcDraft.p1 : null,
@@ -425,10 +494,11 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = this.arcDraft?.step === 1 ? null : axisSnap;
+      this.callbacks.onCursorMove?.(pt, snap, this.activeAxisSnap);
 
       if (!this.arcDraft) {
-        this.canvas.setPointerCapture(e.pointerId);
+        try { this.canvas.setPointerCapture(e.pointerId); } catch {}
         this.isPointerDown = true;
         this.activePointerId = e.pointerId;
         this.arcDraft = { step: 1, p1: { x: pt.x, y: pt.y }, dragged: false };
@@ -508,7 +578,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(pt, snap, null);
 
       const now = performance.now();
       const isDoubleTap =
@@ -566,15 +637,17 @@ export class PlateCanvasEngine {
       return;
     }
 
-    this.canvas.setPointerCapture(e.pointerId);
+    try { this.canvas.setPointerCapture(e.pointerId); } catch {}
     this.isPointerDown = true;
     this.activePointerId = e.pointerId;
 
     const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
     this.cursorPs = pt;
     this.activeSnap = snap;
+    this.activeAxisSnap = null;
     this.dragStartPs = pt;
-    this.callbacks.onCursorMove?.(pt, snap);
+    this.dragStartSnapped = Boolean(snap);
+    this.callbacks.onCursorMove?.(pt, snap, null);
 
     const id = `p-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -650,7 +723,8 @@ export class PlateCanvasEngine {
     if (this.state.mode === 'preview') {
       this.cursorPs = rawPt;
       this.activeSnap = null;
-      this.callbacks.onCursorMove?.(rawPt, null);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(rawPt, null, null);
       this.renderRulers();
       return;
     }
@@ -688,7 +762,8 @@ export class PlateCanvasEngine {
 
       this.cursorPs = clampedPt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(clampedPt, snap);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(clampedPt, snap, null);
       this.render();
       return;
     }
@@ -702,7 +777,8 @@ export class PlateCanvasEngine {
         if (hitText) {
           this.cursorPs = rawPt;
           this.activeSnap = null;
-          this.callbacks.onCursorMove?.(rawPt, null);
+          this.activeAxisSnap = null;
+          this.callbacks.onCursorMove?.(rawPt, null, null);
           this.render();
           return;
         }
@@ -716,7 +792,7 @@ export class PlateCanvasEngine {
           : this.state.tool === 'arc' && this.arcDraft?.step === 1
             ? this.arcDraft.p1
             : null;
-      const { pt, snap } = this._resolvePoint(rawPt, {
+      const { pt, snap, axisSnap } = this._resolvePoint(rawPt, {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         anchorPt: anchor,
@@ -724,7 +800,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = axisSnap;
+      this.callbacks.onCursorMove?.(pt, snap, axisSnap);
 
       if (this.state.tool === 'arc' && this.arcDraft?.step === 2) {
         const arcGeom = computeArcFromThreePoints(this.arcDraft.p1, this.arcDraft.p2, pt);
@@ -756,7 +833,7 @@ export class PlateCanvasEngine {
 
     // Arc step 1 drag-from-start-to-end gesture
     if (this.state.tool === 'arc' && this.arcDraft?.step === 1) {
-      const { pt, snap } = this._resolvePoint(rawPt, {
+      const { pt, snap, axisSnap } = this._resolvePoint(rawPt, {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         anchorPt: this.arcDraft.p1,
@@ -764,7 +841,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = axisSnap;
+      this.callbacks.onCursorMove?.(pt, snap, axisSnap);
       if (dist(this.arcDraft.p1, pt) >= 6 / this.scale) {
         this.arcDraft.dragged = true;
       }
@@ -775,7 +853,8 @@ export class PlateCanvasEngine {
     if (this.state.tool === 'eraser') {
       this.cursorPs = rawPt;
       this.activeSnap = null;
-      this.callbacks.onCursorMove?.(rawPt, null);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(rawPt, null, null);
       this._applyEraserAt(rawPt);
       this.render();
       return;
@@ -787,15 +866,35 @@ export class PlateCanvasEngine {
       const { pt, snap } = this._resolvePoint(rawPt, { altKey: e.altKey });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
 
       const pts = this.draftItem.points;
       const last = pts[pts.length - 1];
       if (!last || dist(pt, last) >= 1.0) {
         pts.push(pt);
       }
+
+      if (this.state.orthoSnapEnabled && !e.altKey) {
+        const orthoFree = detectOrthoFreehandStroke(pts, {
+          scale: this.scale,
+          startSnapped: this.dragStartSnapped,
+          endSnapped: Boolean(snap),
+        });
+        this.activeAxisSnap = orthoFree
+          ? {
+              axis: orthoFree.axis,
+              label: orthoFree.label,
+              anchor: { x: orthoFree.x1, y: orthoFree.y1 },
+              pt: { x: orthoFree.x2, y: orthoFree.y2 },
+              lengthPt: orthoFree.lengthPt,
+              fromFreehand: true,
+            }
+          : null;
+      } else {
+        this.activeAxisSnap = null;
+      }
+      this.callbacks.onCursorMove?.(pt, snap, this.activeAxisSnap);
     } else if (this.draftItem.type === 'line') {
-      const { pt, snap } = this._resolvePoint(rawPt, {
+      const { pt, snap, axisSnap } = this._resolvePoint(rawPt, {
         altKey: e.altKey,
         shiftKey: e.shiftKey,
         anchorPt: this.dragStartPs,
@@ -803,7 +902,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = axisSnap;
+      this.callbacks.onCursorMove?.(pt, snap, axisSnap);
       this.draftItem.x2 = pt.x;
       this.draftItem.y2 = pt.y;
     } else if (this.draftItem.type === 'rect') {
@@ -815,7 +915,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(pt, snap, null);
       this.draftItem.x = this.dragStartPs.x;
       this.draftItem.y = this.dragStartPs.y;
       this.draftItem.w = pt.x - this.dragStartPs.x;
@@ -829,7 +930,8 @@ export class PlateCanvasEngine {
       });
       this.cursorPs = pt;
       this.activeSnap = snap;
-      this.callbacks.onCursorMove?.(pt, snap);
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(pt, snap, null);
       this.draftItem.cx = (this.dragStartPs.x + pt.x) / 2;
       this.draftItem.cy = (this.dragStartPs.y + pt.y) / 2;
       this.draftItem.rx = Math.abs(pt.x - this.dragStartPs.x) / 2;
@@ -842,9 +944,11 @@ export class PlateCanvasEngine {
 
   _onPointerUp(e) {
     if (!this.isPointerDown || e.pointerId !== this.activePointerId) return;
-    if (this.canvas.hasPointerCapture(e.pointerId)) {
-      this.canvas.releasePointerCapture(e.pointerId);
-    }
+    try {
+      if (this.canvas.hasPointerCapture(e.pointerId)) {
+        this.canvas.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
     this.isPointerDown = false;
     this.activePointerId = null;
 
@@ -877,6 +981,8 @@ export class PlateCanvasEngine {
 
     // Arc drag-then-bend: releasing after dragging from p1 fixes p2 and enters bulge step
     if (this.state.tool === 'arc' && this.arcDraft?.step === 1) {
+      this.activeAxisSnap = null;
+      this.callbacks.onCursorMove?.(this.cursorPs, this.activeSnap, null);
       if (
         this.arcDraft.dragged &&
         this.cursorPs &&
@@ -902,17 +1008,46 @@ export class PlateCanvasEngine {
       return;
     }
 
-    const finished = this.draftItem;
+    let finished = this.draftItem;
+    const endSnap = this.activeSnap;
+    const startWasSnapped = this.dragStartSnapped;
+
     // If finishing a freehand stroke while magnetically snapped, lock exact final point
-    if (finished && finished.type === 'freehand' && this.activeSnap) {
+    if (finished && finished.type === 'freehand' && endSnap) {
       const last = finished.points[finished.points.length - 1];
-      if (!last || dist(last, this.activeSnap) > 0.01) {
-        finished.points.push({ x: this.activeSnap.x, y: this.activeSnap.y });
+      if (!last || dist(last, endSnap) > 0.01) {
+        finished.points.push({ x: endSnap.x, y: endSnap.y });
+      }
+    }
+
+    // Auto-straighten nearly-horizontal or nearly-vertical freehand straight strokes into crisp lines
+    if (finished && finished.type === 'freehand' && this.state.orthoSnapEnabled && !e.altKey) {
+      const orthoFree = detectOrthoFreehandStroke(finished.points, {
+        scale: this.scale,
+        startSnapped: startWasSnapped,
+        endSnapped: Boolean(endSnap),
+      });
+      if (orthoFree) {
+        finished = {
+          id: finished.id,
+          type: 'line',
+          x1: orthoFree.x1,
+          y1: orthoFree.y1,
+          x2: orthoFree.x2,
+          y2: orthoFree.y2,
+          color: finished.color,
+          lineWidth: finished.lineWidth,
+          strokeEnabled: true,
+          fillEnabled: false,
+        };
       }
     }
 
     this.draftItem = null;
     this.dragStartPs = null;
+    this.dragStartSnapped = false;
+    this.activeAxisSnap = null;
+    this.callbacks.onCursorMove?.(this.cursorPs, this.activeSnap, null);
 
     if (!finished) return;
 
@@ -1035,6 +1170,11 @@ export class PlateCanvasEngine {
       this._drawActiveArc(ctx);
     }
 
+    // Horizontal / vertical draftsman axis alignment guide
+    if (this.activeAxisSnap && this.state.tool !== 'eraser') {
+      this._drawAxisSnapGuide(ctx);
+    }
+
     // Approachable snap anchors + magnetic lock reticle
     if (this.state.snapEnabled && this.state.tool !== 'eraser') {
       this._drawSnapGuides(ctx);
@@ -1097,7 +1237,7 @@ export class PlateCanvasEngine {
       const last = this.psToCanvas(pts[pts.length - 1]);
       const cur = this.psToCanvas(this.cursorPs);
       ctx.save();
-      ctx.strokeStyle = this.activeSnap ? '#a34d20' : '#335c81';
+      ctx.strokeStyle = this.activeSnap || this.activeAxisSnap ? '#a34d20' : '#335c81';
       ctx.lineWidth = Math.max(1.25, lwPx * 0.75);
       ctx.setLineDash([5, 4]);
       ctx.beginPath();
@@ -1136,7 +1276,7 @@ export class PlateCanvasEngine {
       if (this.cursorPs) {
         const cur = this.psToCanvas(this.cursorPs);
         ctx.save();
-        ctx.strokeStyle = this.activeSnap ? '#a34d20' : '#335c81';
+        ctx.strokeStyle = this.activeSnap || this.activeAxisSnap ? '#a34d20' : '#335c81';
         ctx.lineWidth = Math.max(1.25, lwPx * 0.75);
         ctx.setLineDash([5, 4]);
         ctx.beginPath();
@@ -1241,6 +1381,86 @@ export class PlateCanvasEngine {
     ctx.restore();
   }
 
+  _drawAxisSnapGuide(ctx) {
+    const info = this.activeAxisSnap;
+    if (!info || !info.anchor || !info.pt) return;
+
+    const a = this.psToCanvas(info.anchor);
+    const b = this.psToCanvas(info.pt);
+
+    ctx.save();
+
+    // Subtle full-plate draftsman T-square hairline aligned to the locked axis
+    ctx.strokeStyle = 'rgba(51, 92, 129, 0.34)';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    if (info.axis === 'h') {
+      const gy = Math.round(a.y) + 0.5;
+      ctx.moveTo(0, gy);
+      ctx.lineTo(this.cssWidth, gy);
+    } else {
+      const gx = Math.round(a.x) + 0.5;
+      ctx.moveTo(gx, 0);
+      ctx.lineTo(gx, this.cssHeight);
+    }
+    ctx.stroke();
+
+    // When drawing freehand pen, preview the exact crisp horizontal/vertical line it will snap into on release
+    if (info.fromFreehand) {
+      const lwPx = Math.max(1.25, ((this.state?.lineWidth || 2.5) * this.scale) * 0.72);
+      ctx.strokeStyle = 'rgba(163, 77, 32, 0.62)';
+      ctx.lineWidth = lwPx;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+
+    // Crisp copper perpendicular drafting tick at anchor point
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#a34d20';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (info.axis === 'h') {
+      ctx.moveTo(a.x, a.y - 5);
+      ctx.lineTo(a.x, a.y + 5);
+    } else {
+      ctx.moveTo(a.x - 5, a.y);
+      ctx.lineTo(a.x + 5, a.y);
+    }
+    ctx.stroke();
+
+    // Compact badge next to cursor (deferred to point-snap badge when both are active to prevent overlap)
+    if (!this.activeSnap) {
+      const digits = this.state.integerOutput ? 0 : 1;
+      const lenStr = info.lengthPt.toFixed(digits);
+      const tag = info.fromFreehand
+        ? `${info.label}補正 ${lenStr} pt`
+        : `${info.label} ${lenStr} pt`;
+      ctx.font = '600 10.5px "JetBrains Mono", Consolas, monospace';
+      const tw = ctx.measureText(tag).width;
+      const padX = 7;
+      const boxW = tw + padX * 2 + 2;
+      const boxH = 18;
+      let bx = b.x + 12;
+      let by = info.axis === 'h' ? b.y - 26 : b.y - 9;
+      if (bx + boxW > this.cssWidth - 4) bx = b.x - boxW - 12;
+      if (by < 4) by = b.y + 10;
+      if (by + boxH > this.cssHeight - 4) by = this.cssHeight - boxH - 4;
+
+      ctx.fillStyle = '#1b2a3d';
+      ctx.fillRect(bx, by, boxW, boxH);
+      ctx.fillStyle = '#d97f4e';
+      ctx.fillRect(bx, by, 2.5, boxH);
+      ctx.fillStyle = '#f6f3ec';
+      ctx.fillText(tag, bx + padX + 1.5, by + 12.5);
+    }
+
+    ctx.restore();
+  }
+
   _drawSnapGuides(ctx) {
     if (!this.cursorPs) return;
     const excludeId = this.draggingText ? this.draggingText.item.id : null;
@@ -1294,7 +1514,8 @@ export class PlateCanvasEngine {
 
       // Compact coordinate + kind pill beside snap point
       const digits = this.state.integerOutput ? 0 : 1;
-      const tag = `${this.activeSnap.label} (${this.activeSnap.x.toFixed(digits)}, ${this.activeSnap.y.toFixed(digits)})`;
+      const axisSuffix = this.activeAxisSnap ? `·${this.activeAxisSnap.label}` : '';
+      const tag = `${this.activeSnap.label}${axisSuffix} (${this.activeSnap.x.toFixed(digits)}, ${this.activeSnap.y.toFixed(digits)})`;
       ctx.font = '600 10.5px "JetBrains Mono", Consolas, monospace';
       const tw = ctx.measureText(tag).width;
       const padX = 6;

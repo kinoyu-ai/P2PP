@@ -263,16 +263,168 @@ export function pointsToCubicBeziers(points, tension = 1) {
 
 /**
  * Snap an end point relative to a start point to 45-degree increments (for Shift+Line / Shift+Polyline).
+ * Cardinal directions (0/90/180/270 deg) lock the orthogonal coordinate bit-exactly.
  */
 export function snapAngle45(start, end) {
   const dx = end.x - start.x;
   const dy = end.y - start.y;
   const length = Math.hypot(dx, dy);
   if (length === 0) return { ...end };
-  const angle = Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) * (Math.PI / 4);
+  const octant = ((Math.round(Math.atan2(dy, dx) / (Math.PI / 4)) % 8) + 8) % 8;
+  if (octant === 0) return { x: start.x + length, y: start.y };
+  if (octant === 4) return { x: start.x - length, y: start.y };
+  if (octant === 2) return { x: start.x, y: start.y + length };
+  if (octant === 6) return { x: start.x, y: start.y - length };
+  const angle = octant * (Math.PI / 4);
   return {
     x: start.x + Math.cos(angle) * length,
     y: start.y + Math.sin(angle) * length,
+  };
+}
+
+/**
+ * Magnetically snap nearly-horizontal or nearly-vertical segments to exact 0/90/180/270 deg.
+ * Uses a hybrid corridor (up to maxAngleDeg within maxDriftPx, or longAngleDeg at any length)
+ * so short segments snap intuitively while long shallow diagonals can still break free cleanly.
+ */
+export function snapOrthoAxis(
+  start,
+  end,
+  {
+    scale = 1,
+    maxAngleDeg = 6,
+    longAngleDeg = 3.2,
+    maxDriftPx = 18,
+    minLengthPx = 6,
+  } = {}
+) {
+  if (!start || !end) return null;
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const len = Math.hypot(dx, dy);
+  const safeScale = Math.max(0.1, scale);
+  if (len * safeScale < minLengthPx) return null;
+
+  const absDx = Math.abs(dx);
+  const absDy = Math.abs(dy);
+
+  if (absDx >= absDy) {
+    const angleDeg = (Math.atan2(absDy, absDx) * 180) / Math.PI;
+    const driftPx = absDy * safeScale;
+    if (angleDeg <= longAngleDeg || (angleDeg <= maxAngleDeg && driftPx <= maxDriftPx)) {
+      return {
+        axis: 'h',
+        label: '水平',
+        pt: { x: end.x, y: start.y },
+        lengthPt: absDx,
+      };
+    }
+    return null;
+  }
+
+  const angleDeg = (Math.atan2(absDx, absDy) * 180) / Math.PI;
+  const driftPx = absDx * safeScale;
+  if (angleDeg <= longAngleDeg || (angleDeg <= maxAngleDeg && driftPx <= maxDriftPx)) {
+    return {
+      axis: 'v',
+      label: '垂直',
+      pt: { x: start.x, y: end.y },
+      lengthPt: absDy,
+    };
+  }
+  return null;
+}
+
+/**
+ * Detect whether a freehand pen stroke is a straight nearly-horizontal or nearly-vertical line.
+ * Returns exact aligned line endpoints if all straightness & angle criteria pass; null otherwise
+ * so genuine curves, loops, waves, and tilted diagonals remain untouched.
+ */
+export function detectOrthoFreehandStroke(
+  points,
+  {
+    scale = 1,
+    maxAngleDeg = 6.5,
+    longAngleDeg = 3.5,
+    maxDriftPx = 22,
+    minLengthPt = 16,
+    startSnapped = false,
+    endSnapped = false,
+  } = {}
+) {
+  if (!points || points.length < 2) return null;
+  const p0 = points[0];
+  const pEnd = points[points.length - 1];
+  const safeScale = Math.max(0.1, scale);
+  const chordLen = dist(p0, pEnd);
+  if (chordLen < Math.max(minLengthPt, 16 / safeScale)) return null;
+
+  const ortho = snapOrthoAxis(p0, pEnd, {
+    scale: safeScale,
+    maxAngleDeg,
+    longAngleDeg,
+    maxDriftPx,
+    minLengthPx: 14,
+  });
+  if (!ortho) return null;
+
+  // Reject backtracking, zigzags, and loops via path-length ratio and primary-axis bounds
+  let pathLen = 0;
+  let maxChordDev = 0;
+  const isHoriz = ortho.axis === 'h';
+  const minPrimary = Math.min(isHoriz ? p0.x : p0.y, isHoriz ? pEnd.x : pEnd.y);
+  const maxPrimary = Math.max(isHoriz ? p0.x : p0.y, isHoriz ? pEnd.x : pEnd.y);
+  const overshootTol = Math.max(4, chordLen * 0.04);
+
+  for (let i = 0; i < points.length; i++) {
+    const pt = points[i];
+    if (i > 0) {
+      pathLen += dist(points[i - 1], pt);
+    }
+    const primaryVal = isHoriz ? pt.x : pt.y;
+    if (primaryVal < minPrimary - overshootTol || primaryVal > maxPrimary + overshootTol) {
+      return null;
+    }
+    const dev = pointToSegmentDistance(pt, p0, pEnd);
+    if (dev > maxChordDev) maxChordDev = dev;
+  }
+
+  if (pathLen > chordLen * 1.06) return null;
+  const chordDevLimit = Math.min(7.5, Math.max(3.0, chordLen * 0.038));
+  if (maxChordDev > chordDevLimit) return null;
+
+  // Preserve explicitly point-snapped endpoints
+  let x1 = p0.x;
+  let y1 = p0.y;
+  let x2 = pEnd.x;
+  let y2 = pEnd.y;
+
+  if (startSnapped && endSnapped) {
+    const misaligned = isHoriz ? Math.abs(y2 - y1) > 0.05 : Math.abs(x2 - x1) > 0.05;
+    if (misaligned) return null;
+  } else if (endSnapped && !startSnapped) {
+    if (isHoriz) y1 = y2;
+    else x1 = x2;
+  } else {
+    if (isHoriz) y2 = y1;
+    else x2 = x1;
+  }
+
+  // Ensure every raw point stays tight against the final snapped horizontal/vertical axis
+  const axisDevLimit = Math.min(14, Math.max(5.5, chordLen * 0.07));
+  for (let i = 0; i < points.length; i++) {
+    const axisDev = isHoriz ? Math.abs(points[i].y - y1) : Math.abs(points[i].x - x1);
+    if (axisDev > axisDevLimit) return null;
+  }
+
+  return {
+    axis: ortho.axis,
+    label: ortho.label,
+    x1,
+    y1,
+    x2,
+    y2,
+    lengthPt: Math.hypot(x2 - x1, y2 - y1),
   };
 }
 
