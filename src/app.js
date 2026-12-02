@@ -10,9 +10,21 @@ import { interpretPostScript } from './ps-interpreter.js';
 import { SAMPLE_PLATES } from './samples.js';
 import { PS_CODE_SAMPLES } from './ps-samples.js';
 import { PS_FONTS, getFontSpec } from './fonts.js';
+import {
+  buildSnapshotFromState,
+  captureCanvasThumbnail,
+  saveActiveSnapshot,
+  loadActiveSnapshot,
+  listSavedProjects,
+  upsertSavedProject,
+  deleteSavedProject,
+  serializeProjectFile,
+  parseProjectFile,
+  formatTimeShort,
+  formatDateTimeCompact,
+  defaultProjectTitle,
+} from './storage.js';
 
-const STORAGE_KEY = 'p2ps-studio-v1';
-const LEGACY_STORAGE_KEY = 'p2pp-studio-v1';
 const MAX_HISTORY = 100;
 
 export const PAPER_PRESETS = {
@@ -148,6 +160,11 @@ class P2PSApp {
       previewResult: null,
       hintDismissed: false,
       mobileTab: 'canvas',  // 'canvas' | 'code'
+      projectId: null,
+      projectTitle: '',
+      lastSavedAt: null,
+      saveStatus: 'idle',   // 'idle' | 'saving' | 'saved' | 'error'
+      savedProjects: [],
     };
 
     this.undoStack = [];
@@ -157,23 +174,41 @@ class P2PSApp {
     this.editingTextId = null;
     this.lastValidPreviewResult = null;
     this.previewTimer = null;
+    this.autoSaveTimer = null;
+    this.saveBadgeTimer = null;
     this.clearConfirmTimer = null;
     this.clearConfirmArmed = false;
     this.toastTimer = null;
+    this.projectDrawerOpen = false;
 
     this._queryDom();
     this._populateFonts();
     this._populatePsSamples();
-    this._loadDraft();
+    const restored = this._loadDraft();
+    this.state.savedProjects = listSavedProjects();
+    if (this.state.projectId && !this.state.savedProjects.some((p) => p.id === this.state.projectId)) {
+      this.state.projectId = null;
+    }
     this._initEngine();
     this._bindUi();
     this._bindKeyboard();
+    this._bindLifecycleSave();
     if (this.el.psCodeEditor && this.state.psEditorText) {
       this.el.psCodeEditor.value = this.state.psEditorText;
     }
     this._syncAll();
     if (this.state.mode === 'preview') {
       this._runPostScriptPreview(true);
+    }
+    this._syncProjectUi();
+
+    if (restored?.hasWork) {
+      const msg = this.state.projectTitle
+        ? `「${this.state.projectTitle}」の進捗を復元しました`
+        : this.state.mode === 'preview'
+          ? '前回の PostScript コードを復元しました'
+          : `前回の進捗を復元しました（パス ${this.state.items.length} 件）`;
+      this._showToast(msg);
     }
   }
 
@@ -197,6 +232,8 @@ class P2PSApp {
       sampleSelect: $('sampleSelect'),
       undoBtn: $('undoBtn'),
       redoBtn: $('redoBtn'),
+      projectsBtn: $('projectsBtn'),
+      projectsCountBadge: $('projectsCountBadge'),
       clearBtn: $('clearBtn'),
       copyBtn: $('copyBtn'),
       downloadPsBtn: $('downloadPsBtn'),
@@ -279,9 +316,29 @@ class P2PSApp {
       // Status bar
       statusCursor: $('statusCursor'),
       statusSnap: $('statusSnap'),
+      statusAutosave: $('statusAutosave'),
+      statusAutosaveText: $('statusAutosaveText'),
       statusBbox: $('statusBbox'),
       statusStats: $('statusStats'),
       statusToast: $('statusToast'),
+
+      // Project save & autosave drawer
+      projectModal: $('projectModal'),
+      projectBackdrop: $('projectBackdrop'),
+      projectDrawer: $('projectDrawer'),
+      projectCloseBtn: $('projectCloseBtn'),
+      drawerAutosaveBadge: $('drawerAutosaveBadge'),
+      drawerAutosaveText: $('drawerAutosaveText'),
+      projectLinkStatus: $('projectLinkStatus'),
+      projectTitleInput: $('projectTitleInput'),
+      projectSaveBtn: $('projectSaveBtn'),
+      projectSaveAsBtn: $('projectSaveAsBtn'),
+      projectNewBtn: $('projectNewBtn'),
+      projectExportFileBtn: $('projectExportFileBtn'),
+      projectImportFileBtn: $('projectImportFileBtn'),
+      projectFileInput: $('projectFileInput'),
+      projectListCount: $('projectListCount'),
+      projectList: $('projectList'),
 
       // Mobile view switch
       mobileTabBtns: Array.from(document.querySelectorAll('[data-mobile-tab]')),
@@ -347,8 +404,8 @@ class P2PSApp {
           this._syncHighlightClasses(false);
         },
         onTextMoveEnd: () => {
-          this._saveDraft();
           this._syncAll();
+          this._saveDraft({ captureThumb: true });
         },
         onTextEdit: (item) => this._openTextEditor(item),
         onTextPlace: (psPt, canvasPt, scale) => this._openTextComposer(psPt, canvasPt, scale),
@@ -363,8 +420,8 @@ class P2PSApp {
           this.state.items.push(item);
           this.state.selectedId = item.id;
           this.draftItem = null;
-          this._saveDraft();
           this._syncAll();
+          this._saveDraft({ captureThumb: true });
         },
         onEraseStart: () => {
           this._clearToast();
@@ -381,8 +438,8 @@ class P2PSApp {
           this._syncAll();
         },
         onEraseComplete: () => {
-          this._saveDraft();
           this._syncAll();
+          this._saveDraft({ captureThumb: true });
         },
       },
     });
@@ -555,7 +612,9 @@ class P2PSApp {
             existing.align = this.state.textAlign;
             existing.color = this.state.strokeColor;
             this.state.selectedId = existing.id;
-            this._saveDraft();
+            this._syncAll();
+            this._saveDraft({ captureThumb: true });
+            return;
           }
           this._syncAll();
         } else {
@@ -586,8 +645,8 @@ class P2PSApp {
       this.state.items.push(item);
       this.state.selectedId = item.id;
       this.state.hintDismissed = true;
-      this._saveDraft();
       this._syncAll();
+      this._saveDraft({ captureThumb: true });
     } else {
       this._syncAll();
     }
@@ -652,8 +711,8 @@ class P2PSApp {
     this.state.items = this.undoStack.pop();
     this.state.selectedId = null;
     this.state.hoveredId = null;
-    this._saveDraft();
     this._syncAll();
+    this._saveDraft({ captureThumb: true });
   }
 
   redo() {
@@ -665,8 +724,8 @@ class P2PSApp {
     this.state.items = this.redoStack.pop();
     this.state.selectedId = null;
     this.state.hoveredId = null;
-    this._saveDraft();
     this._syncAll();
+    this._saveDraft({ captureThumb: true });
   }
 
   deleteItemById(id) {
@@ -677,8 +736,8 @@ class P2PSApp {
     this.state.items.splice(idx, 1);
     if (this.state.selectedId === id) this.state.selectedId = null;
     if (this.state.hoveredId === id) this.state.hoveredId = null;
-    this._saveDraft();
     this._syncAll();
+    this._saveDraft({ captureThumb: true });
   }
 
   clearAll() {
@@ -693,8 +752,8 @@ class P2PSApp {
     this.state.hoveredId = null;
     this.state.hintDismissed = true;
     this._disarmClear();
-    this._saveDraft();
     this._syncAll();
+    this._saveDraft({ captureThumb: true });
     this._showToast('プレートを消去しました（元に戻すで復元可）');
   }
 
@@ -713,8 +772,8 @@ class P2PSApp {
     this.state.selectedId = null;
     this.state.hoveredId = null;
     this.state.hintDismissed = true;
-    this._saveDraft();
     this._syncAll();
+    this._saveDraft({ captureThumb: true });
     this._showToast(`サンプル「${sample.name}」を読み込みました`);
   }
 
@@ -785,8 +844,8 @@ class P2PSApp {
 
     this._syncPreviewDiagnostics(res);
     this._syncEditorLineNumbers(res.error?.line || null);
-    this._saveDraft();
     this.engine.setState(this.state);
+    this._saveDraft({ captureThumb: true });
   }
 
   _syncPreviewDiagnostics(res) {
@@ -1043,11 +1102,11 @@ class P2PSApp {
       this.state.presetKey = key;
       this.state.widthPt = preset.widthPt;
       this.state.heightPt = preset.heightPt;
-      this._saveDraft();
       if (this.state.mode === 'preview') {
         this._runPostScriptPreview(true);
       } else {
         this._syncAll();
+        this._saveDraft({ captureThumb: true });
       }
     });
 
@@ -1092,6 +1151,7 @@ class P2PSApp {
       this.state.psEditorText = this.el.psCodeEditor.value;
       this._syncEditorLineNumbers(null);
       this._runPostScriptPreview(false);
+      this._scheduleAutoSave(260);
     });
     this.el.psCodeEditor?.addEventListener('scroll', () => {
       if (this.el.psLineNumbers) {
@@ -1133,10 +1193,49 @@ class P2PSApp {
     // Header actions
     this.el.undoBtn.addEventListener('click', () => this.undo());
     this.el.redoBtn.addEventListener('click', () => this.redo());
+    this.el.projectsBtn?.addEventListener('click', () => this._openProjectDrawer());
+    this.el.statusAutosave?.addEventListener('click', () => this._openProjectDrawer());
     this.el.clearBtn.addEventListener('click', () => this._armOrExecuteClear());
     this.el.copyBtn.addEventListener('click', () => this._copyCode());
     this.el.downloadPsBtn.addEventListener('click', () => this._downloadFile('ps'));
     this.el.downloadEpsBtn.addEventListener('click', () => this._downloadFile('eps'));
+
+    // Project save / load / backup drawer controls
+    this.el.projectCloseBtn?.addEventListener('click', () => this._closeProjectDrawer());
+    this.el.projectBackdrop?.addEventListener('click', () => this._closeProjectDrawer());
+    this.el.projectSaveBtn?.addEventListener('click', () => this._saveCurrentAsProject({ saveAs: false }));
+    this.el.projectSaveAsBtn?.addEventListener('click', () => this._saveCurrentAsProject({ saveAs: true }));
+    this.el.projectNewBtn?.addEventListener('click', () => this._startNewPlate());
+    this.el.projectExportFileBtn?.addEventListener('click', () => this._exportProjectFile());
+    this.el.projectImportFileBtn?.addEventListener('click', () => this.el.projectFileInput?.click());
+    this.el.projectFileInput?.addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (file) this._importProjectFile(file);
+      e.target.value = '';
+    });
+    this.el.projectTitleInput?.addEventListener('keydown', (e) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        this._saveCurrentAsProject({ saveAs: false });
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        this._closeProjectDrawer();
+      }
+    });
+    this.el.projectDrawer?.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      this.el.projectDrawer.classList.add('is-dragover');
+    });
+    this.el.projectDrawer?.addEventListener('dragleave', () => {
+      this.el.projectDrawer.classList.remove('is-dragover');
+    });
+    this.el.projectDrawer?.addEventListener('drop', (e) => {
+      e.preventDefault();
+      this.el.projectDrawer.classList.remove('is-dragover');
+      const file = e.dataTransfer?.files?.[0];
+      if (file) this._importProjectFile(file);
+    });
 
     // Tools
     this.el.toolBtns.forEach((btn) => {
@@ -1154,6 +1253,7 @@ class P2PSApp {
         this._syncControls();
         if (this.activeTextAnchor) this._updateTextDraft();
         this.engine.setState(this.state);
+        this._saveDraft();
       });
     });
 
@@ -1165,12 +1265,14 @@ class P2PSApp {
       this._syncControls();
       if (this.activeTextAnchor) this._updateTextDraft();
       this.engine.setState(this.state);
+      this._scheduleAutoSave(220);
     });
 
     this.el.fillToggleBtn.addEventListener('click', () => {
       this.state.fillEnabled = !this.state.fillEnabled;
       this._syncControls();
       this.engine.setState(this.state);
+      this._saveDraft();
     });
 
     // Stroke width slider
@@ -1178,7 +1280,9 @@ class P2PSApp {
       this.state.lineWidth = parseFloat(e.target.value);
       this._syncControls();
       this.engine.setState(this.state);
+      this._scheduleAutoSave(220);
     });
+    this.el.widthSlider.addEventListener('change', () => this._saveDraft());
 
     // Curve mode
     this.el.curveBtns.forEach((btn) => {
@@ -1297,12 +1401,14 @@ class P2PSApp {
       this.state.showGrid = !this.state.showGrid;
       this._syncControls();
       this.engine.setState(this.state);
+      this._saveDraft();
     });
 
     this.el.bboxToggle.addEventListener('click', () => {
       this.state.showBBox = !this.state.showBBox;
       this._syncControls();
       this.engine.setState(this.state);
+      this._saveDraft();
     });
 
     // Floating polyline bar controls
@@ -1354,10 +1460,22 @@ class P2PSApp {
 
   _bindKeyboard() {
     window.addEventListener('keydown', (e) => {
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        this._quickSaveProject();
+        return;
+      }
+
+      if (e.key === 'Escape' && this.projectDrawerOpen) {
+        e.preventDefault();
+        this._closeProjectDrawer();
+        return;
+      }
+
       const tag = e.target?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
 
-      const mod = e.ctrlKey || e.metaKey;
       if (mod && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) this.redo();
@@ -1394,8 +1512,8 @@ class P2PSApp {
             this._pushUndo();
             selItem.x = nx;
             selItem.y = ny;
-            this._saveDraft();
             this._syncAll();
+            this._saveDraft({ captureThumb: true });
           }
           return;
         }
@@ -1430,6 +1548,7 @@ class P2PSApp {
         this.state.showGrid = !this.state.showGrid;
         this._syncControls();
         this.engine.setState(this.state);
+        this._saveDraft();
       } else if (key === '[') {
         if (this.state.tool === 'text') {
           this.state.fontSize = Math.max(8, this.state.fontSize - 2);
@@ -1438,6 +1557,7 @@ class P2PSApp {
         }
         this._syncControls();
         this.engine.setState(this.state);
+        this._scheduleAutoSave(220);
       } else if (key === ']') {
         if (this.state.tool === 'text') {
           this.state.fontSize = Math.min(96, this.state.fontSize + 2);
@@ -1446,6 +1566,7 @@ class P2PSApp {
         }
         this._syncControls();
         this.engine.setState(this.state);
+        this._scheduleAutoSave(220);
       } else if (key === 'backspace' && this.engine.hasActivePolyline()) {
         e.preventDefault();
         this.engine.undoPolylineVertex();
@@ -1485,6 +1606,7 @@ class P2PSApp {
     }
     this.state.tool = tool;
     this._syncAll();
+    this._saveDraft();
     requestAnimationFrame(() => this.engine.resize());
   }
 
@@ -1861,93 +1983,595 @@ class P2PSApp {
     this.engine.setState(this.state);
   }
 
-  _saveDraft() {
-    try {
-      const payload = {
-        mode: this.state.mode,
-        presetKey: this.state.presetKey,
-        curveMode: this.state.curveMode,
-        sampleStep: this.state.sampleStep,
-        snapEnabled: this.state.snapEnabled,
-        orthoSnapEnabled: this.state.orthoSnapEnabled,
-        format: this.state.format,
-        integerOutput: this.state.integerOutput,
-        includeComments: this.state.includeComments,
-        lineCap: this.state.lineCap,
-        fontFamily: this.state.fontFamily,
-        fontSize: this.state.fontSize,
-        textAlign: this.state.textAlign,
-        hintDismissed: this.state.hintDismissed,
-        psEditorText: (this.state.psEditorText || '').slice(0, 100000),
-        items: this.state.items,
-      };
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage quota / privacy mode errors
+  _bindLifecycleSave() {
+    const flush = () => {
+      if (this.autoSaveTimer) {
+        clearTimeout(this.autoSaveTimer);
+        this.autoSaveTimer = null;
+      }
+      if (this.el.psCodeEditor && this.state.mode === 'preview') {
+        this.state.psEditorText = this.el.psCodeEditor.value;
+      }
+      this._saveDraft({ updateProject: true, captureThumb: false, silentUi: true });
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) flush();
+    });
+  }
+
+  _scheduleAutoSave(delayMs = 260) {
+    this.state.saveStatus = 'saving';
+    this._syncProjectUi();
+    clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = setTimeout(() => {
+      this.autoSaveTimer = null;
+      this._saveDraft({ updateProject: true, captureThumb: true });
+    }, delayMs);
+  }
+
+  _saveDraft({ updateProject = true, captureThumb = false, silentUi = false } = {}) {
+    clearTimeout(this.autoSaveTimer);
+    this.autoSaveTimer = null;
+
+    const now = Date.now();
+    const snapshot = buildSnapshotFromState(this.state, now);
+    const activeRes = saveActiveSnapshot(snapshot);
+
+    let projectOk = true;
+    if (activeRes.ok && updateProject && this.state.projectId) {
+      const thumb = captureThumb ? captureCanvasThumbnail(this.el.canvas) : null;
+      const projRes = upsertSavedProject({
+        id: this.state.projectId,
+        title: this.state.projectTitle,
+        snapshot,
+        thumbnail: thumb,
+      });
+      projectOk = projRes.ok;
+      if (projRes.projects) {
+        this.state.savedProjects = projRes.projects;
+      }
     }
+
+    if (activeRes.ok && projectOk) {
+      this.state.lastSavedAt = now;
+      this.state.saveStatus = 'saved';
+      if (!silentUi) {
+        this._syncProjectUi();
+        if (this.projectDrawerOpen) {
+          this._renderProjectList();
+        }
+      }
+      return true;
+    }
+
+    this.state.saveStatus = 'error';
+    if (!silentUi) {
+      this._syncProjectUi();
+      if (activeRes.error === 'quota' || !projectOk) {
+        this._showToast('ブラウザの保存容量が上限です。.p2ps 書出でバックアップしてください');
+      }
+    }
+    return false;
+  }
+
+  _applySnapshot(saved, { preserveProjectLink = true } = {}) {
+    if (!saved || typeof saved !== 'object') return { hasWork: false };
+
+    this.state.mode = saved.mode === 'preview' ? 'preview' : 'paint';
+    this.state.psEditorText = typeof saved.psEditorText === 'string' ? saved.psEditorText : '';
+
+    if (saved.presetKey && PAPER_PRESETS[saved.presetKey]) {
+      this.state.presetKey = saved.presetKey;
+      this.state.widthPt = PAPER_PRESETS[saved.presetKey].widthPt;
+      this.state.heightPt = PAPER_PRESETS[saved.presetKey].heightPt;
+    } else {
+      this.state.presetKey = 'plate43';
+      this.state.widthPt = PAPER_PRESETS.plate43.widthPt;
+      this.state.heightPt = PAPER_PRESETS.plate43.heightPt;
+    }
+
+    const validTools = ['pen', 'line', 'polyline', 'arc', 'rect', 'ellipse', 'text', 'eraser'];
+    this.state.tool = validTools.includes(saved.tool) ? saved.tool : 'pen';
+    this.state.strokeColor =
+      typeof saved.strokeColor === 'string' && /^#[0-9a-f]{3,6}$/i.test(saved.strokeColor)
+        ? saved.strokeColor
+        : '#1b2a3d';
+    this.state.fillEnabled = Boolean(saved.fillEnabled);
+    this.state.lineWidth =
+      typeof saved.lineWidth === 'number' && Number.isFinite(saved.lineWidth)
+        ? Math.max(0.5, Math.min(24, saved.lineWidth))
+        : 2.5;
+
+    this.state.curveMode = saved.curveMode === 'lineto' ? 'lineto' : 'curveto';
+    if (typeof saved.sampleStep === 'number') {
+      this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.sampleStep)));
+    } else if (typeof saved.simplifyTolerance === 'number') {
+      this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.simplifyTolerance)));
+    } else {
+      this.state.sampleStep = 2;
+    }
+
+    this.state.snapEnabled = typeof saved.snapEnabled === 'boolean' ? saved.snapEnabled : true;
+    this.state.orthoSnapEnabled =
+      typeof saved.orthoSnapEnabled === 'boolean' ? saved.orthoSnapEnabled : true;
+    this.state.format = saved.format === 'eps' ? 'eps' : 'ps';
+    this.state.integerOutput = Boolean(saved.integerOutput);
+    this.state.includeComments =
+      typeof saved.includeComments === 'boolean' ? saved.includeComments : true;
+    this.state.showGrid = typeof saved.showGrid === 'boolean' ? saved.showGrid : true;
+    this.state.showBBox = Boolean(saved.showBBox);
+
+    if ([0, 1, 2].includes(saved.lineCap)) {
+      this.state.lineCap = saved.lineCap;
+      this.state.lineJoin = saved.lineCap;
+    } else {
+      this.state.lineCap = 1;
+      this.state.lineJoin = 1;
+    }
+
+    if (typeof saved.fontFamily === 'string' && PS_FONTS.some((f) => f.id === saved.fontFamily)) {
+      this.state.fontFamily = saved.fontFamily;
+    } else {
+      this.state.fontFamily = 'Helvetica';
+    }
+    this.state.fontSize =
+      typeof saved.fontSize === 'number' ? Math.max(8, Math.min(96, Math.round(saved.fontSize))) : 24;
+    this.state.textAlign = ['left', 'center', 'right'].includes(saved.textAlign)
+      ? saved.textAlign
+      : 'left';
+    this.state.hintDismissed = Boolean(saved.hintDismissed);
+    this.state.items = Array.isArray(saved.items) ? cloneItems(saved.items) : [];
+    this.state.selectedId = null;
+    this.state.hoveredId = null;
+    this.state.editingItemId = null;
+
+    if (preserveProjectLink) {
+      this.state.projectId = typeof saved.projectId === 'string' ? saved.projectId : null;
+      this.state.projectTitle = typeof saved.projectTitle === 'string' ? saved.projectTitle : '';
+    }
+    if (typeof saved.savedAt === 'number' && Number.isFinite(saved.savedAt)) {
+      this.state.lastSavedAt = saved.savedAt;
+      this.state.saveStatus = 'saved';
+    }
+
+    const hasWork =
+      this.state.items.length > 0 ||
+      (this.state.mode === 'preview' && Boolean(this.state.psEditorText.trim()));
+    return { hasWork };
   }
 
   _loadDraft() {
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(LEGACY_STORAGE_KEY);
-      if (!raw) return;
-      const saved = JSON.parse(raw);
-      if (saved.mode === 'paint' || saved.mode === 'preview') {
-        this.state.mode = saved.mode;
-      }
-      if (typeof saved.psEditorText === 'string') {
-        this.state.psEditorText = saved.psEditorText;
-      }
-      if (saved.presetKey && PAPER_PRESETS[saved.presetKey]) {
-        this.state.presetKey = saved.presetKey;
-        this.state.widthPt = PAPER_PRESETS[saved.presetKey].widthPt;
-        this.state.heightPt = PAPER_PRESETS[saved.presetKey].heightPt;
-      }
-      if (saved.curveMode === 'curveto' || saved.curveMode === 'lineto') {
-        this.state.curveMode = saved.curveMode;
-      }
-      if (typeof saved.sampleStep === 'number') {
-        this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.sampleStep)));
-      } else if (typeof saved.simplifyTolerance === 'number') {
-        this.state.sampleStep = Math.max(0, Math.min(40, Math.round(saved.simplifyTolerance)));
-      }
-      if (typeof saved.snapEnabled === 'boolean') {
-        this.state.snapEnabled = saved.snapEnabled;
-      }
-      if (typeof saved.orthoSnapEnabled === 'boolean') {
-        this.state.orthoSnapEnabled = saved.orthoSnapEnabled;
-      }
-      if (saved.format === 'ps' || saved.format === 'eps') {
-        this.state.format = saved.format;
-      }
-      if (typeof saved.integerOutput === 'boolean') {
-        this.state.integerOutput = saved.integerOutput;
-      }
-      if (typeof saved.includeComments === 'boolean') {
-        this.state.includeComments = saved.includeComments;
-      }
-      if ([0, 1, 2].includes(saved.lineCap)) {
-        this.state.lineCap = saved.lineCap;
-        this.state.lineJoin = saved.lineCap;
-      }
-      if (typeof saved.fontFamily === 'string' && PS_FONTS.some((f) => f.id === saved.fontFamily)) {
-        this.state.fontFamily = saved.fontFamily;
-      }
-      if (typeof saved.fontSize === 'number') {
-        this.state.fontSize = Math.max(8, Math.min(96, Math.round(saved.fontSize)));
-      }
-      if (['left', 'center', 'right'].includes(saved.textAlign)) {
-        this.state.textAlign = saved.textAlign;
-      }
-      if (typeof saved.hintDismissed === 'boolean') {
-        this.state.hintDismissed = saved.hintDismissed;
-      }
-      if (Array.isArray(saved.items)) {
-        this.state.items = saved.items;
-      }
-    } catch {
-      // Start fresh on invalid saved data
+    const saved = loadActiveSnapshot();
+    if (!saved) return { hasWork: false };
+    return this._applySnapshot(saved, { preserveProjectLink: true });
+  }
+
+  _hasSubstantialWork() {
+    return (
+      this.state.items.length > 0 ||
+      Boolean(this.state.psEditorText && this.state.psEditorText.trim())
+    );
+  }
+
+  _archiveUnlinkedWorkIfNeeded() {
+    if (!this._hasSubstantialWork()) return;
+    if (this.state.projectId) {
+      this._saveDraft({ updateProject: true, captureThumb: true, silentUi: true });
+      return;
     }
+    const now = Date.now();
+    const title = this.state.projectTitle.trim() || `自動退避 ${formatDateTimeCompact(now)}`;
+    const snapshot = buildSnapshotFromState(this.state, now);
+    const thumb = captureCanvasThumbnail(this.el.canvas);
+    const res = upsertSavedProject({ title, snapshot, thumbnail: thumb });
+    if (res.ok && res.projects) {
+      this.state.savedProjects = res.projects;
+    }
+  }
+
+  _syncProjectUi() {
+    const count = this.state.savedProjects.length;
+    const isLinked = Boolean(this.state.projectId);
+    const timeStr = this.state.lastSavedAt ? formatTimeShort(this.state.lastSavedAt) : '';
+
+    if (this.el.projectsBtn) {
+      this.el.projectsBtn.classList.toggle('is-linked', isLinked);
+      this.el.projectsBtn.setAttribute('aria-expanded', String(this.projectDrawerOpen));
+      this.el.projectsBtn.title = isLinked
+        ? `保存中: 「${this.state.projectTitle}」（クリックで一覧 / Ctrl+Sで上書き保存）`
+        : 'プロジェクト保存・保存済み一覧 (Ctrl+Sで即保存)';
+    }
+    if (this.el.projectsCountBadge) {
+      this.el.projectsCountBadge.classList.toggle('is-hidden', count === 0);
+      this.el.projectsCountBadge.textContent = String(count);
+    }
+
+    const status = this.state.saveStatus;
+    const isSaving = status === 'saving';
+    const isError = status === 'error';
+
+    if (this.el.statusAutosave && this.el.statusAutosaveText) {
+      this.el.statusAutosave.classList.toggle('is-saving', isSaving);
+      this.el.statusAutosave.classList.toggle('is-error', isError);
+      if (isSaving) {
+        this.el.statusAutosaveText.textContent = '保存中…';
+      } else if (isError) {
+        this.el.statusAutosaveText.textContent = '保存エラー';
+      } else if (timeStr) {
+        this.el.statusAutosaveText.textContent = `自動保存 ${timeStr}`;
+      } else {
+        this.el.statusAutosaveText.textContent = '自動保存 ON';
+      }
+      this.el.statusAutosave.title = isLinked
+        ? `「${this.state.projectTitle}」へ自動保存中${timeStr ? ` (${timeStr})` : ''} — クリックで一覧を開く`
+        : `作業の進捗はブラウザへ自動保存されます${timeStr ? ` (${timeStr})` : ''} — クリックで保存一覧を開く`;
+    }
+
+    if (this.el.drawerAutosaveBadge && this.el.drawerAutosaveText) {
+      this.el.drawerAutosaveBadge.classList.toggle('is-saving', isSaving);
+      this.el.drawerAutosaveBadge.classList.toggle('is-error', isError);
+      if (isSaving) {
+        this.el.drawerAutosaveText.textContent = '保存中…';
+      } else if (isError) {
+        this.el.drawerAutosaveText.textContent = '容量上限';
+      } else if (timeStr) {
+        this.el.drawerAutosaveText.textContent = `自動保存 ${timeStr}`;
+      } else {
+        this.el.drawerAutosaveText.textContent = '自動保存 ON';
+      }
+    }
+
+    if (this.el.projectLinkStatus) {
+      this.el.projectLinkStatus.classList.toggle('is-linked', isLinked);
+      this.el.projectLinkStatus.textContent = isLinked
+        ? `自動保存先: 「${this.state.projectTitle}」`
+        : '現在の作業ドラフト（ブラウザへ自動保存中）';
+    }
+    if (this.el.projectSaveBtn) {
+      this.el.projectSaveBtn.textContent = isLinked ? '上書き保存' : '保存';
+    }
+    if (this.el.projectListCount) {
+      this.el.projectListCount.textContent = `${count}件`;
+    }
+  }
+
+  _openProjectDrawer() {
+    this._finalizeActivePolylineIfAny();
+    this.state.savedProjects = listSavedProjects();
+    this.projectDrawerOpen = true;
+    this.el.projectModal?.classList.remove('is-hidden');
+    if (this.el.projectTitleInput) {
+      this.el.projectTitleInput.value = this.state.projectTitle || '';
+    }
+    this._syncProjectUi();
+    this._renderProjectList();
+    requestAnimationFrame(() => this.el.projectTitleInput?.focus());
+  }
+
+  _closeProjectDrawer() {
+    if (!this.projectDrawerOpen) return;
+    this.projectDrawerOpen = false;
+    this.el.projectModal?.classList.add('is-hidden');
+    this.el.projectDrawer?.classList.remove('is-dragover');
+    this._syncProjectUi();
+  }
+
+  _quickSaveProject() {
+    this._finalizeActivePolylineIfAny();
+    if (this.el.psCodeEditor && this.state.mode === 'preview') {
+      this.state.psEditorText = this.el.psCodeEditor.value;
+    }
+    const inputTitle = this.projectDrawerOpen ? this.el.projectTitleInput?.value?.trim() : '';
+    const title = inputTitle || this.state.projectTitle.trim() || defaultProjectTitle();
+    const res = this._persistNamedProject({ title, forceNew: false });
+    if (res.ok) {
+      this._flashButtonText(this.el.projectsBtn, '保存済み');
+      this._showToast(`「${res.record.title}」を保存しました（進捗は自動保存されます）`);
+    }
+  }
+
+  _saveCurrentAsProject({ saveAs = false } = {}) {
+    this._finalizeActivePolylineIfAny();
+    if (this.el.psCodeEditor && this.state.mode === 'preview') {
+      this.state.psEditorText = this.el.psCodeEditor.value;
+    }
+    let title = (this.el.projectTitleInput?.value || '').trim();
+    if (!title) {
+      title =
+        !saveAs && this.state.projectTitle.trim()
+          ? this.state.projectTitle.trim()
+          : defaultProjectTitle();
+    } else if (saveAs && this.state.projectId && title === this.state.projectTitle.trim()) {
+      title = `${title} (コピー)`;
+    }
+
+    const res = this._persistNamedProject({ title, forceNew: saveAs });
+    if (res.ok) {
+      if (this.el.projectTitleInput) {
+        this.el.projectTitleInput.value = res.record.title;
+      }
+      this._flashButtonText(this.el.projectsBtn, '保存済み');
+      this._showToast(
+        saveAs
+          ? `別名「${res.record.title}」として保存しました`
+          : `「${res.record.title}」を保存しました`
+      );
+    }
+  }
+
+  _persistNamedProject({ title, forceNew = false }) {
+    const now = Date.now();
+    const snapshot = buildSnapshotFromState(this.state, now);
+    const thumb = captureCanvasThumbnail(this.el.canvas);
+    const res = upsertSavedProject({
+      id: forceNew ? null : this.state.projectId,
+      title,
+      snapshot,
+      thumbnail: thumb,
+    });
+
+    if (!res.ok) {
+      this.state.saveStatus = 'error';
+      this._syncProjectUi();
+      this._showToast('保存容量が上限に達しました。.p2ps 書出をご利用ください');
+      return res;
+    }
+
+    this.state.projectId = res.record.id;
+    this.state.projectTitle = res.record.title;
+    this.state.lastSavedAt = now;
+    this.state.saveStatus = 'saved';
+    this.state.savedProjects = res.projects;
+    saveActiveSnapshot(res.record.snapshot);
+    this._syncProjectUi();
+    this._renderProjectList();
+    return res;
+  }
+
+  _startNewPlate() {
+    this._finalizeActivePolylineIfAny();
+    const hadUnlinkedWork = this._hasSubstantialWork() && !this.state.projectId;
+    this._archiveUnlinkedWorkIfNeeded();
+
+    this.undoStack = [];
+    this.redoStack = [];
+    this.draftItem = null;
+    this.lastValidPreviewResult = null;
+    this.state.mode = 'paint';
+    this.state.items = [];
+    this.state.psEditorText = '';
+    this.state.previewResult = null;
+    this.state.selectedId = null;
+    this.state.hoveredId = null;
+    this.state.editingItemId = null;
+    this.state.projectId = null;
+    this.state.projectTitle = '';
+    this.state.hintDismissed = true;
+    if (this.el.psCodeEditor) this.el.psCodeEditor.value = '';
+    if (this.el.projectTitleInput) this.el.projectTitleInput.value = '';
+
+    this._syncAll();
+    this._saveDraft({ updateProject: false, captureThumb: false });
+    this._closeProjectDrawer();
+    this._showToast(
+      hadUnlinkedWork
+        ? '直前の作業を自動退避し、新規プレートを作成しました'
+        : '新規プレートを作成しました'
+    );
+  }
+
+  _openSavedProject(id) {
+    const target = this.state.savedProjects.find((p) => p.id === id);
+    if (!target || !target.snapshot) return;
+
+    this._finalizeActivePolylineIfAny();
+    if (this.state.projectId !== target.id) {
+      this._archiveUnlinkedWorkIfNeeded();
+    }
+
+    this.undoStack = [];
+    this.redoStack = [];
+    this.draftItem = null;
+    this.lastValidPreviewResult = null;
+
+    this._applySnapshot(target.snapshot, { preserveProjectLink: false });
+    this.state.projectId = target.id;
+    this.state.projectTitle = target.title;
+    this.state.hintDismissed = true;
+
+    if (this.el.psCodeEditor) {
+      this.el.psCodeEditor.value = this.state.psEditorText || '';
+    }
+    this._syncAll();
+    if (this.state.mode === 'preview') {
+      this._runPostScriptPreview(true);
+    }
+    this._saveDraft({ updateProject: false, captureThumb: false });
+    this._closeProjectDrawer();
+    this._showToast(`「${target.title}」を開きました（進捗は自動保存されます）`);
+    requestAnimationFrame(() => this.engine.resize());
+  }
+
+  _deleteSavedProjectById(id) {
+    const target = this.state.savedProjects.find((p) => p.id === id);
+    const res = deleteSavedProject(id);
+    if (res.projects) {
+      this.state.savedProjects = res.projects;
+    }
+    if (this.state.projectId === id) {
+      this.state.projectId = null;
+      this._saveDraft({ updateProject: false, captureThumb: false });
+    }
+    this._syncProjectUi();
+    this._renderProjectList();
+    if (target) {
+      this._showToast(`「${target.title}」を削除しました`);
+    }
+  }
+
+  _exportProjectFile() {
+    this._finalizeActivePolylineIfAny();
+    if (this.el.psCodeEditor && this.state.mode === 'preview') {
+      this.state.psEditorText = this.el.psCodeEditor.value;
+    }
+    const title =
+      (this.el.projectTitleInput?.value || '').trim() ||
+      this.state.projectTitle.trim() ||
+      defaultProjectTitle();
+    const snapshot = buildSnapshotFromState(this.state, Date.now());
+    const content = serializeProjectFile(title, snapshot);
+    const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    const safeName = title.replace(/[\\/:*?"<>|]/g, '_').replace(/\s+/g, '-').slice(0, 48) || 'p2ps-project';
+    a.href = url;
+    a.download = `${safeName}.p2ps`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    this._showToast(`「${safeName}.p2ps」を書き出しました`);
+  }
+
+  async _importProjectFile(file) {
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const { title, snapshot } = parseProjectFile(text);
+      this._finalizeActivePolylineIfAny();
+      this._archiveUnlinkedWorkIfNeeded();
+
+      this.undoStack = [];
+      this.redoStack = [];
+      this.draftItem = null;
+      this.lastValidPreviewResult = null;
+
+      this._applySnapshot(snapshot, { preserveProjectLink: false });
+      this.state.projectId = null;
+      this.state.projectTitle = title;
+      this.state.hintDismissed = true;
+      if (this.el.psCodeEditor) {
+        this.el.psCodeEditor.value = this.state.psEditorText || '';
+      }
+      this._syncAll();
+      if (this.state.mode === 'preview') {
+        this._runPostScriptPreview(true);
+      }
+
+      const saved = this._persistNamedProject({ title, forceNew: true });
+      this._closeProjectDrawer();
+      this._showToast(
+        saved.ok
+          ? `「${title}」を読み込み、保存一覧へ追加しました`
+          : `「${title}」を読み込みました`
+      );
+      requestAnimationFrame(() => this.engine.resize());
+    } catch (err) {
+      this._showToast(err?.message || 'プロジェクトファイルの読み込みに失敗しました');
+    }
+  }
+
+  _renderProjectList() {
+    const container = this.el.projectList;
+    if (!container) return;
+
+    const projects = this.state.savedProjects || [];
+    if (this.el.projectListCount) {
+      this.el.projectListCount.textContent = `${projects.length}件`;
+    }
+
+    if (projects.length === 0) {
+      container.innerHTML =
+        '<div class="project-list-empty">現在の進捗は自動で保存されています。<br />上の「保存」を押すと、複数のプレートを名前付きで切り替え・管理できます。</div>';
+      return;
+    }
+
+    const frag = document.createDocumentFragment();
+    for (const proj of projects) {
+      const isCurrent = proj.id === this.state.projectId;
+      const card = document.createElement('div');
+      card.className = `project-item-card${isCurrent ? ' is-active' : ''}`;
+
+      const thumbWrap = document.createElement('div');
+      thumbWrap.className = 'project-thumb';
+      if (proj.thumbnail) {
+        const img = document.createElement('img');
+        img.src = proj.thumbnail;
+        img.alt = `${proj.title} のプレビュー`;
+        thumbWrap.appendChild(img);
+      } else {
+        const empty = document.createElement('span');
+        empty.className = 'project-thumb-empty';
+        empty.textContent = proj.mode === 'preview' ? 'PS' : 'PLATE';
+        thumbWrap.appendChild(empty);
+      }
+
+      const info = document.createElement('div');
+      info.className = 'project-item-info';
+
+      const titleLine = document.createElement('div');
+      titleLine.className = 'project-item-title-line';
+      const titleSpan = document.createElement('span');
+      titleSpan.className = 'project-item-title';
+      titleSpan.textContent = proj.title;
+      titleSpan.title = proj.title;
+      titleLine.appendChild(titleSpan);
+      if (isCurrent) {
+        const badge = document.createElement('span');
+        badge.className = 'project-active-tag';
+        badge.textContent = '自動保存中';
+        titleLine.appendChild(badge);
+      }
+
+      const presetShortMap = {
+        plate43: '4:3',
+        postcardPortrait: 'はがき縦',
+        postcardLandscape: 'はがき横',
+        a4Landscape: 'A4横',
+        a4Portrait: 'A4縦',
+        square: '正方形',
+      };
+      const presetLabel = presetShortMap[proj.presetKey] || '4:3';
+      const meta = document.createElement('div');
+      meta.className = 'project-item-meta';
+      const detail = proj.mode === 'preview' ? 'PSコード' : `パス${proj.itemCount ?? 0}`;
+      meta.textContent = `${presetLabel} · ${detail} · ${formatDateTimeCompact(proj.updatedAt)}`;
+
+      info.appendChild(titleLine);
+      info.appendChild(meta);
+
+      const actions = document.createElement('div');
+      actions.className = 'project-item-actions';
+
+      if (!isCurrent) {
+        const openBtn = document.createElement('button');
+        openBtn.type = 'button';
+        openBtn.className = 'project-open-btn';
+        openBtn.textContent = '開く';
+        openBtn.addEventListener('click', () => this._openSavedProject(proj.id));
+        actions.appendChild(openBtn);
+      }
+
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'project-del-btn';
+      delBtn.setAttribute('aria-label', `${proj.title} を削除`);
+      delBtn.title = '削除';
+      delBtn.innerHTML =
+        '<svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 4l8 8M12 4L4 12"/></svg>';
+      delBtn.addEventListener('click', () => this._deleteSavedProjectById(proj.id));
+      actions.appendChild(delBtn);
+
+      card.appendChild(thumbWrap);
+      card.appendChild(info);
+      card.appendChild(actions);
+      frag.appendChild(card);
+    }
+
+    container.innerHTML = '';
+    container.appendChild(frag);
   }
 }
 
